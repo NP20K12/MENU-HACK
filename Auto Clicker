@@ -2,7 +2,6 @@ local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
 
 if CoreGui:FindFirstChild("MiniHub") then
     CoreGui.MiniHub:Destroy()
@@ -20,7 +19,7 @@ MainFrame.Parent = ScreenGui
 MainFrame.BackgroundColor3 = Color3.fromRGB(28, 22, 38)
 MainFrame.BorderSizePixel = 0
 MainFrame.Position = UDim2.new(0.5, -110, 0.25, 0)
-MainFrame.Size = UDim2.new(0, 220, 0, 170)
+MainFrame.Size = UDim2.new(0, 220, 0, 175)
 MainFrame.Active = true
 
 local UICorner = Instance.new("UICorner")
@@ -75,14 +74,59 @@ local InfoLabel = Instance.new("TextLabel")
 InfoLabel.Parent = MainFrame
 InfoLabel.BackgroundTransparency = 1
 InfoLabel.Position = UDim2.new(0, 15, 0, 124)
-InfoLabel.Size = UDim2.new(1, -30, 0, 40)
+InfoLabel.Size = UDim2.new(1, -30, 0, 44)
 InfoLabel.Font = Enum.Font.Gotham
-InfoLabel.Text = "PC & Mobile: Kéo điểm tròn đến chỗ bấm. Chạm nhẹ tại chỗ để xóa."
+InfoLabel.Text = "Tạo điểm tròn trước khi bật. Chạm nhẹ vào điểm tròn để xóa."
 InfoLabel.TextColor3 = Color3.fromRGB(190, 190, 205)
 InfoLabel.TextSize = 11
 InfoLabel.TextWrapped = true
 
--- Hàm hỗ trợ kéo thả đa nền tảng (Chuột PC + Cảm ứng Mobile)
+local isClicking = false
+local toggleKey = Enum.KeyCode.F
+local targetBtn = nil
+
+local function HasValidTarget()
+    return targetBtn ~= nil and targetBtn.Parent ~= nil
+end
+
+local function SetWarning(msg)
+    InfoLabel.Text = msg
+    InfoLabel.TextColor3 = Color3.fromRGB(255, 110, 110)
+    task.delay(2, function()
+        if InfoLabel and InfoLabel.Parent then
+            InfoLabel.Text = "Tạo điểm tròn trước khi bật. Chạm nhẹ vào điểm tròn để xóa."
+            InfoLabel.TextColor3 = Color3.fromRGB(190, 190, 205)
+        end
+    end)
+end
+
+local function UpdateState(forceState)
+    -- Nếu không có điểm click thì khóa không cho bật, đồng thời ép tắt nếu đang chạy
+    if not HasValidTarget() then
+        isClicking = false
+        ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
+        if forceState ~= false then
+            SetWarning("Chưa có điểm click! Hãy bấm '+ TẠO ĐIỂM CLICK' trước.")
+        end
+        return
+    end
+
+    if forceState ~= nil then
+        isClicking = forceState
+    else
+        isClicking = not isClicking
+    end
+
+    if isClicking then
+        ToggleBtn.Text = "TRẠNG THÁI: BẬT [F]"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 195, 110)
+    else
+        ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
+    end
+end
+
 local function MakeDraggable(guiObject, onTapCallback)
     local dragging = false
     local hasMoved = false
@@ -132,31 +176,10 @@ local function MakeDraggable(guiObject, onTapCallback)
     end)
 end
 
--- Cho phép kéo bảng điều khiển chính trên cả Mobile lẫn PC
 MakeDraggable(MainFrame)
 
-local isClicking = false
-local toggleKey = Enum.KeyCode.F
-local targetBtn = nil
-
-local function UpdateState(forceState)
-    if forceState ~= nil then
-        isClicking = forceState
-    else
-        isClicking = not isClicking
-    end
-
-    if isClicking then
-        ToggleBtn.Text = "TRẠNG THÁI: BẬT [F]"
-        ToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 195, 110)
-    else
-        ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
-        ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
-    end
-end
-
 local function CreateTarget()
-    if targetBtn and targetBtn.Parent then
+    if HasValidTarget() then
         targetBtn:Destroy()
     end
 
@@ -184,11 +207,16 @@ local function CreateTarget()
     TargetStroke.Thickness = 2
     TargetStroke.Parent = targetBtn
 
-    -- Kéo thả mượt trên Mobile/PC và chỉ xóa khi chạm nhẹ tại chỗ lúc đang tắt
+    -- Tự động tắt Auto Click nếu điểm click bị xóa bất kỳ lúc nào
+    targetBtn.Destroying:Connect(function()
+        targetBtn = nil
+        UpdateState(false)
+    end)
+
+    -- Chạm nhẹ vào điểm click để xóa ngay (kể cả khi đang bật, xóa xong sẽ tự tắt auto click)
     MakeDraggable(targetBtn, function()
-        if not isClicking and targetBtn then
+        if HasValidTarget() then
             targetBtn:Destroy()
-            targetBtn = nil
         end
     end)
 end
@@ -205,23 +233,21 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
     end
 end)
 
+-- Vòng lặp click tối ưu tốc độ cao và không ẩn/hiện liên tục gây mất nhận diện nút
 RunService.Heartbeat:Connect(function()
-    if isClicking then
-        if targetBtn and targetBtn.Parent then
-            targetBtn.Visible = false
-            local centerX = targetBtn.AbsolutePosition.X + (targetBtn.AbsoluteSize.X / 2)
-            local centerY = targetBtn.AbsolutePosition.Y + (targetBtn.AbsoluteSize.Y / 2)
+    if not isClicking then return end
 
-            VirtualInputManager:SendMouseButtonEvent(centerX, centerY, 0, true, game, 1)
-            VirtualInputManager:SendMouseButtonEvent(centerX, centerY, 0, false, game, 1)
-            targetBtn.Visible = true
-        else
-            -- Trên PC nếu chưa tạo điểm click thì click theo chuột; trên Mobile cần tạo điểm click trước
-            if UserInputService.MouseEnabled then
-                local mousePos = UserInputService:GetMouseLocation()
-                VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, true, game, 1)
-                VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, false, game, 1)
-            end
-        end
+    if not HasValidTarget() then
+        UpdateState(false)
+        return
     end
+
+    local centerX = targetBtn.AbsolutePosition.X + (targetBtn.AbsoluteSize.X / 2)
+    local centerY = targetBtn.AbsolutePosition.Y + (targetBtn.AbsoluteSize.Y / 2)
+
+    -- Tạm tắt khả năng chặn chuột của targetBtn trong lúc gửi lệnh click
+    targetBtn.Active = false
+    VirtualInputManager:SendMouseButtonEvent(centerX, centerY, 0, true, game, 1)
+    VirtualInputManager:SendMouseButtonEvent(centerX, centerY, 0, false, game, 1)
+    targetBtn.Active = true
 end)
