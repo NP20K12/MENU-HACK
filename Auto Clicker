@@ -93,11 +93,25 @@ local toggleKey = Enum.KeyCode.F
 local targetBtn = nil
 local connections = {}
 
+local function ReleaseInputs()
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+    end)
+
+    if targetBtn then
+        targetBtn:SetAttribute("Dragging", false)
+    end
+end
+
 local function UpdateState(forceState)
     if forceState ~= nil then
         isClicking = forceState
     else
         isClicking = not isClicking
+    end
+
+    if not isClicking then
+        ReleaseInputs()
     end
 
     if isClicking then
@@ -183,18 +197,16 @@ local function CreateTarget()
         end
     end))
 
-    table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+    table.insert(connections, UserInputService.InputEnded:Connect(function(input)
         if not dragging then return end
 
-        if input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement then
-            local delta = input.Position - dragStart
+        if input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+            activeInput = nil
 
-            if delta.Magnitude > 5 then
-                hasMoved = true
-            end
-
-            if hasMoved and targetBtn and targetBtn.Parent then
-                targetBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            if not hasMoved and not isClicking and targetBtn and targetBtn.Parent then
+                targetBtn:Destroy()
+                targetBtn = nil
             end
         end
     end))
