@@ -1,8 +1,13 @@
+
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local RunService = game:GetService("RunService")
 local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
+
+local LocalPlayer = Players.LocalPlayer
+local IsMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
 if CoreGui:FindFirstChild("MiniHub") then
     CoreGui.MiniHub:Destroy()
@@ -12,6 +17,7 @@ local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MiniHub"
 ScreenGui.Parent = CoreGui
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.ResetOnSpawn = false
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
@@ -77,7 +83,7 @@ InfoLabel.BackgroundTransparency = 1
 InfoLabel.Position = UDim2.new(0, 15, 0, 118)
 InfoLabel.Size = UDim2.new(1, -30, 0, 40)
 InfoLabel.Font = Enum.Font.Gotham
-InfoLabel.Text = "Kéo điểm tròn để di chuyển. Chạm nhẹ (không kéo) để xóa."
+InfoLabel.Text = IsMobile and "Giữ và kéo điểm tròn để di chuyển." or "Kéo điểm tròn để di chuyển. Chạm nhẹ để xóa."
 InfoLabel.TextColor3 = Color3.fromRGB(190, 190, 205)
 InfoLabel.TextSize = 11
 InfoLabel.TextWrapped = true
@@ -85,6 +91,7 @@ InfoLabel.TextWrapped = true
 local isClicking = false
 local toggleKey = Enum.KeyCode.F
 local targetBtn = nil
+local connections = {}
 
 local function UpdateState(forceState)
     if forceState ~= nil then
@@ -100,6 +107,35 @@ local function UpdateState(forceState)
         ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
         ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
     end
+end
+
+local function CheckGui(screenX, screenY)
+    local blocked = false
+
+    local function Scan(container)
+        for _, object in ipairs(container:GetDescendants()) do
+            if object:IsA("GuiButton") and object ~= targetBtn and object.Visible and object.Active then
+                if object.AbsoluteSize.X > 0 and object.AbsoluteSize.Y > 0 then
+                    local pos = object.AbsolutePosition
+                    local size = object.AbsoluteSize
+
+                    if screenX >= pos.X and screenX <= pos.X + size.X and screenY >= pos.Y and screenY <= pos.Y + size.Y then
+                        blocked = true
+                        return
+                    end
+                end
+            end
+        end
+    end
+
+    Scan(CoreGui)
+
+    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if playerGui and not blocked then
+        Scan(playerGui)
+    end
+
+    return blocked
 end
 
 local function CreateTarget()
@@ -119,7 +155,7 @@ local function CreateTarget()
     targetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     targetBtn.TextSize = 14
     targetBtn.Active = true
-    targetBtn.Draggable = false -- Tắt Draggable mặc định để tự xử lý
+    targetBtn.Draggable = false
     targetBtn.ZIndex = 10
 
     local TargetCorner = Instance.new("UICorner")
@@ -131,104 +167,73 @@ local function CreateTarget()
     TargetStroke.Thickness = 2
     TargetStroke.Parent = targetBtn
 
-    -- Hệ thống kéo thả tùy chỉnh + chống xóa nhầm khi kéo
     local dragging = false
     local hasMoved = false
     local dragStart = nil
     local startPos = nil
+    local activeInput = nil
 
-    targetBtn.InputBegan:Connect(function(input)
+    table.insert(connections, targetBtn.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             hasMoved = false
             dragStart = input.Position
             startPos = targetBtn.Position
+            activeInput = input
         end
-    end)
+    end))
 
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+
+        if input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement then
             local delta = input.Position - dragStart
-            -- Nếu di chuyển quá 5 pixel thì tính là đang kéo, không phải click xóa
+
             if delta.Magnitude > 5 then
                 hasMoved = true
             end
-            if hasMoved then
-                targetBtn.Position = UDim2.new(
-                    startPos.X.Scale,
-                    startPos.X.Offset + delta.X,
-                    startPos.Y.Scale,
-                    startPos.Y.Offset + delta.Y
-                )
+
+            if hasMoved and targetBtn and targetBtn.Parent then
+                targetBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
             end
         end
-    end)
+    end))
 
-    UserInputService.InputEnded:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+    table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
             dragging = false
-            -- Chỉ xóa khi nhấn thả tại chỗ (không kéo) và Auto Click đang tắt
+            activeInput = nil
+
             if not hasMoved and not isClicking and targetBtn then
                 targetBtn:Destroy()
                 targetBtn = nil
             end
         end
-    end)
+    end))
 end
 
-ToggleBtn.MouseButton1Click:Connect(function()
+ToggleBtn.Activated:Connect(function()
     UpdateState()
 end)
 
-CreateTargetBtn.MouseButton1Click:Connect(CreateTarget)
+CreateTargetBtn.Activated:Connect(CreateTarget)
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if not gameProcessed and input.KeyCode == toggleKey then
+    if not gameProcessed and not IsMobile and input.KeyCode == toggleKey then
         UpdateState()
     end
 end)
 
-
-
 RunService.Heartbeat:Connect(function()
-    if not isClicking then return end
+    if not isClicking or IsMobile then return end
+    if not targetBtn or not targetBtn.Parent then return end
 
-    if targetBtn and targetBtn.Parent then
-        local inset = GuiService:GetGuiInset()
-        local screenX = targetBtn.AbsolutePosition.X + targetBtn.AbsoluteSize.X / 2
-        local screenY = targetBtn.AbsolutePosition.Y + targetBtn.AbsoluteSize.Y / 2
+    local inset = GuiService:GetGuiInset()
+    local screenX = targetBtn.AbsolutePosition.X + targetBtn.AbsoluteSize.X / 2
+    local screenY = targetBtn.AbsolutePosition.Y + targetBtn.AbsoluteSize.Y / 2
 
-        local blocked = false
+    if CheckGui(screenX, screenY) then return end
 
-        local function CheckGui(container)
-            for _, object in ipairs(container:GetDescendants()) do
-                if object:IsA("GuiButton") and object ~= targetBtn and object.Visible then
-                    if object.AbsoluteSize.X > 0 and object.AbsoluteSize.Y > 0 then
-                        local pos = object.AbsolutePosition
-                        local size = object.AbsoluteSize
-
-                        if screenX >= pos.X and screenX <= pos.X + size.X and screenY >= pos.Y and screenY <= pos.Y + size.Y then
-                            blocked = true
-                            return
-                        end
-                    end
-                end
-            end
-        end
-
-        CheckGui(CoreGui)
-
-        if not blocked then
-            local Players = game:GetService("Players")
-            local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-            if playerGui then
-                CheckGui(playerGui)
-            end
-        end
-
-        if not blocked then
-            VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, true, game, 1)
-            VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, false, game, 1)
-        end
-    end
+    VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, true, game, 1)
+    VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, false, game, 1)
 end)
