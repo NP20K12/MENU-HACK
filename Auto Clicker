@@ -1,0 +1,234 @@
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+
+if CoreGui:FindFirstChild("MiniHub") then
+    CoreGui.MiniHub:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MiniHub"
+ScreenGui.Parent = CoreGui
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Color3.fromRGB(28, 22, 38)
+MainFrame.BorderSizePixel = 0
+MainFrame.Position = UDim2.new(0.5, -110, 0.35, 0)
+MainFrame.Size = UDim2.new(0, 220, 0, 165)
+MainFrame.Active = true
+MainFrame.Draggable = true
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 8)
+UICorner.Parent = MainFrame
+
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Color = Color3.fromRGB(145, 75, 255)
+UIStroke.Thickness = 2
+UIStroke.Parent = MainFrame
+
+local Title = Instance.new("TextLabel")
+Title.Parent = MainFrame
+Title.BackgroundTransparency = 1
+Title.Position = UDim2.new(0, 10, 0, 5)
+Title.Size = UDim2.new(1, -20, 0, 25)
+Title.Font = Enum.Font.GothamBold
+Title.Text = "MiniHub - Target Auto Click"
+Title.TextColor3 = Color3.fromRGB(210, 165, 255)
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Parent = MainFrame
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
+ToggleBtn.Position = UDim2.new(0, 15, 0, 36)
+ToggleBtn.Size = UDim2.new(1, -30, 0, 34)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.TextSize = 13
+
+local BtnCorner1 = Instance.new("UICorner")
+BtnCorner1.CornerRadius = UDim.new(0, 6)
+BtnCorner1.Parent = ToggleBtn
+
+local CreateTargetBtn = Instance.new("TextButton")
+CreateTargetBtn.Parent = MainFrame
+CreateTargetBtn.BackgroundColor3 = Color3.fromRGB(85, 45, 160)
+CreateTargetBtn.Position = UDim2.new(0, 15, 0, 78)
+CreateTargetBtn.Size = UDim2.new(1, -30, 0, 34)
+CreateTargetBtn.Font = Enum.Font.GothamBold
+CreateTargetBtn.Text = "+ TẠO ĐIỂM CLICK"
+CreateTargetBtn.TextColor3 = Color3.fromRGB(235, 215, 255)
+CreateTargetBtn.TextSize = 13
+
+local BtnCorner2 = Instance.new("UICorner")
+BtnCorner2.CornerRadius = UDim.new(0, 6)
+BtnCorner2.Parent = CreateTargetBtn
+
+local InfoLabel = Instance.new("TextLabel")
+InfoLabel.Parent = MainFrame
+InfoLabel.BackgroundTransparency = 1
+InfoLabel.Position = UDim2.new(0, 15, 0, 118)
+InfoLabel.Size = UDim2.new(1, -30, 0, 40)
+InfoLabel.Font = Enum.Font.Gotham
+InfoLabel.Text = "Kéo điểm tròn để di chuyển. Chạm nhẹ (không kéo) để xóa."
+InfoLabel.TextColor3 = Color3.fromRGB(190, 190, 205)
+InfoLabel.TextSize = 11
+InfoLabel.TextWrapped = true
+
+local isClicking = false
+local toggleKey = Enum.KeyCode.F
+local targetBtn = nil
+
+local function UpdateState(forceState)
+    if forceState ~= nil then
+        isClicking = forceState
+    else
+        isClicking = not isClicking
+    end
+
+    if isClicking then
+        ToggleBtn.Text = "TRẠNG THÁI: BẬT [F]"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 195, 110)
+    else
+        ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
+    end
+end
+
+local function CreateTarget()
+    if targetBtn and targetBtn.Parent then
+        targetBtn:Destroy()
+    end
+
+    targetBtn = Instance.new("TextButton")
+    targetBtn.Name = "ClickTarget"
+    targetBtn.Parent = ScreenGui
+    targetBtn.BackgroundColor3 = Color3.fromRGB(160, 70, 255)
+    targetBtn.BackgroundTransparency = 0.25
+    targetBtn.Position = UDim2.new(0.5, -20, 0.5, -20)
+    targetBtn.Size = UDim2.new(0, 40, 0, 40)
+    targetBtn.Font = Enum.Font.GothamBold
+    targetBtn.Text = "X"
+    targetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    targetBtn.TextSize = 14
+    targetBtn.Active = true
+    targetBtn.Draggable = false -- Tắt Draggable mặc định để tự xử lý
+    targetBtn.ZIndex = 10
+
+    local TargetCorner = Instance.new("UICorner")
+    TargetCorner.CornerRadius = UDim.new(1, 0)
+    TargetCorner.Parent = targetBtn
+
+    local TargetStroke = Instance.new("UIStroke")
+    TargetStroke.Color = Color3.fromRGB(255, 255, 255)
+    TargetStroke.Thickness = 2
+    TargetStroke.Parent = targetBtn
+
+    -- Hệ thống kéo thả tùy chỉnh + chống xóa nhầm khi kéo
+    local dragging = false
+    local hasMoved = false
+    local dragStart = nil
+    local startPos = nil
+
+    targetBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            hasMoved = false
+            dragStart = input.Position
+            startPos = targetBtn.Position
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            -- Nếu di chuyển quá 5 pixel thì tính là đang kéo, không phải click xóa
+            if delta.Magnitude > 5 then
+                hasMoved = true
+            end
+            if hasMoved then
+                targetBtn.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end
+    end)
+
+    UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            -- Chỉ xóa khi nhấn thả tại chỗ (không kéo) và Auto Click đang tắt
+            if not hasMoved and not isClicking and targetBtn then
+                targetBtn:Destroy()
+                targetBtn = nil
+            end
+        end
+    end)
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+    UpdateState()
+end)
+
+CreateTargetBtn.MouseButton1Click:Connect(CreateTarget)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.KeyCode == toggleKey then
+        UpdateState()
+    end
+end)
+
+
+
+RunService.Heartbeat:Connect(function()
+    if not isClicking then return end
+
+    if targetBtn and targetBtn.Parent then
+        local inset = GuiService:GetGuiInset()
+        local screenX = targetBtn.AbsolutePosition.X + targetBtn.AbsoluteSize.X / 2
+        local screenY = targetBtn.AbsolutePosition.Y + targetBtn.AbsoluteSize.Y / 2
+
+        local blocked = false
+
+        local function CheckGui(container)
+            for _, object in ipairs(container:GetDescendants()) do
+                if object:IsA("GuiButton") and object ~= targetBtn and object.Visible then
+                    if object.AbsoluteSize.X > 0 and object.AbsoluteSize.Y > 0 then
+                        local pos = object.AbsolutePosition
+                        local size = object.AbsoluteSize
+
+                        if screenX >= pos.X and screenX <= pos.X + size.X and screenY >= pos.Y and screenY <= pos.Y + size.Y then
+                            blocked = true
+                            return
+                        end
+                    end
+                end
+            end
+        end
+
+        CheckGui(CoreGui)
+
+        if not blocked then
+            local Players = game:GetService("Players")
+            local playerGui = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if playerGui then
+                CheckGui(playerGui)
+            end
+        end
+
+        if not blocked then
+            VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, true, game, 1)
+            VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, false, game, 1)
+        end
+    end
+end)
