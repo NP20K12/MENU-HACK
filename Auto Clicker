@@ -1,13 +1,8 @@
-
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local RunService = game:GetService("RunService")
 local GuiService = game:GetService("GuiService")
-local Players = game:GetService("Players")
-
-local LocalPlayer = Players.LocalPlayer
-local IsMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
 if CoreGui:FindFirstChild("MiniHub") then
     CoreGui.MiniHub:Destroy()
@@ -17,17 +12,16 @@ local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MiniHub"
 ScreenGui.Parent = CoreGui
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Parent = ScreenGui
 MainFrame.BackgroundColor3 = Color3.fromRGB(28, 22, 38)
 MainFrame.BorderSizePixel = 0
-MainFrame.Position = UDim2.new(0.5, -110, 0.35, 0)
-MainFrame.Size = UDim2.new(0, 220, 0, 165)
+MainFrame.Position = UDim2.new(0.5, -110, 0.25, 0)
+MainFrame.Size = UDim2.new(0, 220, 0, 170)
 MainFrame.Active = true
-MainFrame.Draggable = true
 
 local UICorner = Instance.new("UICorner")
 UICorner.CornerRadius = UDim.new(0, 8)
@@ -41,10 +35,10 @@ UIStroke.Parent = MainFrame
 local Title = Instance.new("TextLabel")
 Title.Parent = MainFrame
 Title.BackgroundTransparency = 1
-Title.Position = UDim2.new(0, 10, 0, 5)
-Title.Size = UDim2.new(1, -20, 0, 25)
+Title.Position = UDim2.new(0, 12, 0, 6)
+Title.Size = UDim2.new(1, -24, 0, 24)
 Title.Font = Enum.Font.GothamBold
-Title.Text = "MiniHub - Target Auto Click"
+Title.Text = "MiniHub - Auto Clicker"
 Title.TextColor3 = Color3.fromRGB(210, 165, 255)
 Title.TextSize = 14
 Title.TextXAlignment = Enum.TextXAlignment.Left
@@ -52,8 +46,8 @@ Title.TextXAlignment = Enum.TextXAlignment.Left
 local ToggleBtn = Instance.new("TextButton")
 ToggleBtn.Parent = MainFrame
 ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
-ToggleBtn.Position = UDim2.new(0, 15, 0, 36)
-ToggleBtn.Size = UDim2.new(1, -30, 0, 34)
+ToggleBtn.Position = UDim2.new(0, 15, 0, 38)
+ToggleBtn.Size = UDim2.new(1, -30, 0, 36)
 ToggleBtn.Font = Enum.Font.GothamBold
 ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
 ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -66,8 +60,8 @@ BtnCorner1.Parent = ToggleBtn
 local CreateTargetBtn = Instance.new("TextButton")
 CreateTargetBtn.Parent = MainFrame
 CreateTargetBtn.BackgroundColor3 = Color3.fromRGB(85, 45, 160)
-CreateTargetBtn.Position = UDim2.new(0, 15, 0, 78)
-CreateTargetBtn.Size = UDim2.new(1, -30, 0, 34)
+CreateTargetBtn.Position = UDim2.new(0, 15, 0, 82)
+CreateTargetBtn.Size = UDim2.new(1, -30, 0, 36)
 CreateTargetBtn.Font = Enum.Font.GothamBold
 CreateTargetBtn.Text = "+ TẠO ĐIỂM CLICK"
 CreateTargetBtn.TextColor3 = Color3.fromRGB(235, 215, 255)
@@ -80,38 +74,76 @@ BtnCorner2.Parent = CreateTargetBtn
 local InfoLabel = Instance.new("TextLabel")
 InfoLabel.Parent = MainFrame
 InfoLabel.BackgroundTransparency = 1
-InfoLabel.Position = UDim2.new(0, 15, 0, 118)
+InfoLabel.Position = UDim2.new(0, 15, 0, 124)
 InfoLabel.Size = UDim2.new(1, -30, 0, 40)
 InfoLabel.Font = Enum.Font.Gotham
-InfoLabel.Text = IsMobile and "Giữ và kéo điểm tròn để di chuyển." or "Kéo điểm tròn để di chuyển. Chạm nhẹ để xóa."
+InfoLabel.Text = "PC & Mobile: Kéo điểm tròn đến chỗ bấm. Chạm nhẹ tại chỗ để xóa."
 InfoLabel.TextColor3 = Color3.fromRGB(190, 190, 205)
 InfoLabel.TextSize = 11
 InfoLabel.TextWrapped = true
 
+-- Hàm hỗ trợ kéo thả đa nền tảng (Chuột PC + Cảm ứng Mobile)
+local function MakeDraggable(guiObject, onTapCallback)
+    local dragging = false
+    local hasMoved = false
+    local dragInput = nil
+    local dragStart = nil
+    local startPos = nil
+
+    guiObject.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            hasMoved = false
+            dragStart = input.Position
+            startPos = guiObject.Position
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if not hasMoved and onTapCallback then
+                        onTapCallback()
+                    end
+                end
+            end)
+        end
+    end)
+
+    guiObject.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 8 then
+                hasMoved = true
+            end
+            if hasMoved then
+                guiObject.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end
+    end)
+end
+
+-- Cho phép kéo bảng điều khiển chính trên cả Mobile lẫn PC
+MakeDraggable(MainFrame)
+
 local isClicking = false
 local toggleKey = Enum.KeyCode.F
 local targetBtn = nil
-local connections = {}
-
-local function ReleaseInputs()
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
-    end)
-
-    if targetBtn then
-        targetBtn:SetAttribute("Dragging", false)
-    end
-end
 
 local function UpdateState(forceState)
     if forceState ~= nil then
         isClicking = forceState
     else
         isClicking = not isClicking
-    end
-
-    if not isClicking then
-        ReleaseInputs()
     end
 
     if isClicking then
@@ -121,35 +153,6 @@ local function UpdateState(forceState)
         ToggleBtn.Text = "TRẠNG THÁI: TẮT [F]"
         ToggleBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 220)
     end
-end
-
-local function CheckGui(screenX, screenY)
-    local blocked = false
-
-    local function Scan(container)
-        for _, object in ipairs(container:GetDescendants()) do
-            if object:IsA("GuiButton") and object ~= targetBtn and object.Visible and object.Active then
-                if object.AbsoluteSize.X > 0 and object.AbsoluteSize.Y > 0 then
-                    local pos = object.AbsolutePosition
-                    local size = object.AbsoluteSize
-
-                    if screenX >= pos.X and screenX <= pos.X + size.X and screenY >= pos.Y and screenY <= pos.Y + size.Y then
-                        blocked = true
-                        return
-                    end
-                end
-            end
-        end
-    end
-
-    Scan(CoreGui)
-
-    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if playerGui and not blocked then
-        Scan(playerGui)
-    end
-
-    return blocked
 end
 
 local function CreateTarget()
@@ -162,14 +165,14 @@ local function CreateTarget()
     targetBtn.Parent = ScreenGui
     targetBtn.BackgroundColor3 = Color3.fromRGB(160, 70, 255)
     targetBtn.BackgroundTransparency = 0.25
-    targetBtn.Position = UDim2.new(0.5, -20, 0.5, -20)
-    targetBtn.Size = UDim2.new(0, 40, 0, 40)
+    targetBtn.Position = UDim2.new(0.5, -22, 0.5, -22)
+    targetBtn.Size = UDim2.new(0, 44, 0, 44)
     targetBtn.Font = Enum.Font.GothamBold
     targetBtn.Text = "X"
     targetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    targetBtn.TextSize = 14
+    targetBtn.TextSize = 15
     targetBtn.Active = true
-    targetBtn.Draggable = false
+    targetBtn.AutoButtonColor = false
     targetBtn.ZIndex = 10
 
     local TargetCorner = Instance.new("UICorner")
@@ -181,71 +184,44 @@ local function CreateTarget()
     TargetStroke.Thickness = 2
     TargetStroke.Parent = targetBtn
 
-    local dragging = false
-    local hasMoved = false
-    local dragStart = nil
-    local startPos = nil
-    local activeInput = nil
-
-    table.insert(connections, targetBtn.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            hasMoved = false
-            dragStart = input.Position
-            startPos = targetBtn.Position
-            activeInput = input
+    -- Kéo thả mượt trên Mobile/PC và chỉ xóa khi chạm nhẹ tại chỗ lúc đang tắt
+    MakeDraggable(targetBtn, function()
+        if not isClicking and targetBtn then
+            targetBtn:Destroy()
+            targetBtn = nil
         end
-    end))
-
-    table.insert(connections, UserInputService.InputEnded:Connect(function(input)
-        if not dragging then return end
-
-        if input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-            activeInput = nil
-
-            if not hasMoved and not isClicking and targetBtn and targetBtn.Parent then
-                targetBtn:Destroy()
-                targetBtn = nil
-            end
-        end
-    end))
-
-    table.insert(connections, UserInputService.InputEnded:Connect(function(input)
-        if dragging and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
-            dragging = false
-            activeInput = nil
-
-            if not hasMoved and not isClicking and targetBtn then
-                targetBtn:Destroy()
-                targetBtn = nil
-            end
-        end
-    end))
+    end)
 end
 
-ToggleBtn.Activated:Connect(function()
+ToggleBtn.MouseButton1Click:Connect(function()
     UpdateState()
 end)
 
-CreateTargetBtn.Activated:Connect(CreateTarget)
+CreateTargetBtn.MouseButton1Click:Connect(CreateTarget)
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if not gameProcessed and not IsMobile and input.KeyCode == toggleKey then
+    if not gameProcessed and input.KeyCode == toggleKey then
         UpdateState()
     end
 end)
 
 RunService.Heartbeat:Connect(function()
-    if not isClicking or IsMobile then return end
-    if not targetBtn or not targetBtn.Parent then return end
+    if isClicking then
+        if targetBtn and targetBtn.Parent then
+            targetBtn.Visible = false
+            local centerX = targetBtn.AbsolutePosition.X + (targetBtn.AbsoluteSize.X / 2)
+            local centerY = targetBtn.AbsolutePosition.Y + (targetBtn.AbsoluteSize.Y / 2)
 
-    local inset = GuiService:GetGuiInset()
-    local screenX = targetBtn.AbsolutePosition.X + targetBtn.AbsoluteSize.X / 2
-    local screenY = targetBtn.AbsolutePosition.Y + targetBtn.AbsoluteSize.Y / 2
-
-    if CheckGui(screenX, screenY) then return end
-
-    VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, true, game, 1)
-    VirtualInputManager:SendMouseButtonEvent(screenX + inset.X, screenY + inset.Y, 0, false, game, 1)
+            VirtualInputManager:SendMouseButtonEvent(centerX, centerY, 0, true, game, 1)
+            VirtualInputManager:SendMouseButtonEvent(centerX, centerY, 0, false, game, 1)
+            targetBtn.Visible = true
+        else
+            -- Trên PC nếu chưa tạo điểm click thì click theo chuột; trên Mobile cần tạo điểm click trước
+            if UserInputService.MouseEnabled then
+                local mousePos = UserInputService:GetMouseLocation()
+                VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, true, game, 1)
+                VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, false, game, 1)
+            end
+        end
+    end
 end)
