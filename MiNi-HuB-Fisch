@@ -1,0 +1,753 @@
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+
+-- 1. CLEANUP PREVIOUS SCRIPT INSTANCE & LOOPS
+local env = (type(getgenv) == "function" and getgenv()) or _G
+if type(env.MiniHubCleanup) == "function" then
+    pcall(env.MiniHubCleanup)
+end
+
+local connections = {}
+local isScriptAlive = true
+local isHolding = false
+local isDragging = false
+
+local function trackConnection(conn)
+    table.insert(connections, conn)
+    return conn
+end
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local existingGui = CoreGui:FindFirstChild("MiniHub")
+if existingGui then
+    existingGui:Destroy()
+end
+
+-- Initialize ScreenGui in CoreGui
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MiniHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = CoreGui
+
+-- Main Frame (Purple Theme)
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 225, 0, 136)
+MainFrame.Position = UDim2.new(0, 200, 0, 120)
+MainFrame.BackgroundColor3 = Color3.fromRGB(32, 20, 52)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Parent = ScreenGui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 8)
+MainCorner.Parent = MainFrame
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(145, 75, 255)
+MainStroke.Thickness = 1.5
+MainStroke.Parent = MainFrame
+
+-- Title Bar (Draggable)
+local TitleBar = Instance.new("Frame")
+TitleBar.Name = "TitleBar"
+TitleBar.Size = UDim2.new(1, 0, 0, 28)
+TitleBar.BackgroundColor3 = Color3.fromRGB(48, 28, 78)
+TitleBar.BorderSizePixel = 0
+TitleBar.Active = true
+TitleBar.Parent = MainFrame
+
+local TitleCorner = Instance.new("UICorner")
+TitleCorner.CornerRadius = UDim.new(0, 8)
+TitleCorner.Parent = TitleBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -64, 1, 0)
+TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "MiniHub • Auto Fish"
+TitleLabel.TextColor3 = Color3.fromRGB(235, 220, 255)
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.TextSize = 13
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TitleBar
+
+-- Minimize Button "-"
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Name = "MinimizeBtn"
+MinimizeBtn.Size = UDim2.new(0, 22, 0, 20)
+MinimizeBtn.Position = UDim2.new(1, -50, 0.5, -10)
+MinimizeBtn.BackgroundColor3 = Color3.fromRGB(78, 48, 122)
+MinimizeBtn.Text = "-"
+MinimizeBtn.TextColor3 = Color3.fromRGB(240, 230, 255)
+MinimizeBtn.Font = Enum.Font.GothamBold
+MinimizeBtn.TextSize = 14
+MinimizeBtn.AutoButtonColor = false
+MinimizeBtn.Parent = TitleBar
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 5)
+MinCorner.Parent = MinimizeBtn
+
+-- Close Button "X"
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Name = "CloseBtn"
+CloseBtn.Size = UDim2.new(0, 22, 0, 20)
+CloseBtn.Position = UDim2.new(1, -25, 0.5, -10)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(165, 45, 85)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+CloseBtn.AutoButtonColor = false
+CloseBtn.Parent = TitleBar
+
+local CloseCorner = Instance.new("UICorner")
+CloseCorner.CornerRadius = UDim.new(0, 5)
+CloseCorner.Parent = CloseBtn
+
+-- Check if coordinates overlap MiniHub GUI (with 8px padding)
+local function isPointInsideMiniHub(x, y)
+    if not MainFrame or not MainFrame.Parent then return false end
+    local pos = MainFrame.AbsolutePosition
+    local size = MainFrame.AbsoluteSize
+    local pad = 8
+    return x >= (pos.X - pad) and x <= (pos.X + size.X + pad)
+       and y >= (pos.Y - pad) and y <= (pos.Y + size.Y + pad)
+end
+
+-- Get safe input point outside MiniHub GUI
+local function getSafeInputPoint()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+
+    if UserInputService.MouseEnabled then
+        local mPos = UserInputService:GetMouseLocation()
+        if not isPointInsideMiniHub(mPos.X, mPos.Y) then
+            return math.floor(mPos.X), math.floor(mPos.Y)
+        end
+    end
+
+    local candidates = {
+        Vector2.new(vp.X * 0.5, vp.Y * 0.85),
+        Vector2.new(vp.X * 0.15, vp.Y * 0.85),
+        Vector2.new(vp.X * 0.85, vp.Y * 0.85),
+        Vector2.new(vp.X * 0.5, vp.Y * 0.15),
+    }
+    for _, pt in ipairs(candidates) do
+        if not isPointInsideMiniHub(pt.X, pt.Y) then
+            return math.floor(pt.X), math.floor(pt.Y)
+        end
+    end
+    return 10, math.floor(vp.Y - 10)
+end
+
+-- Emergency input release helper
+local function forceReleaseAll()
+    isHolding = false
+    local cx, cy = getSafeInputPoint()
+    local cam = workspace.CurrentCamera
+    pcall(function()
+        if UserInputService.MouseEnabled then
+            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+            VirtualUser:Button1Up(Vector2.new(cx, cy), cam and cam.CFrame or CFrame.new())
+        end
+        if UserInputService.TouchEnabled then
+            VirtualInputManager:SendTouchEvent(2, 2, cx, cy)
+        end
+    end)
+end
+
+-- Register global cleanup function
+env.MiniHubCleanup = function()
+    isScriptAlive = false
+    forceReleaseAll()
+    for _, conn in ipairs(connections) do
+        if conn and conn.Connected then
+            conn:Disconnect()
+        end
+    end
+    table.clear(connections)
+    local oldGui = CoreGui:FindFirstChild("MiniHub")
+    if oldGui then
+        oldGui:Destroy()
+    end
+end
+
+-- Content container below title bar
+local ContentFrame = Instance.new("Frame")
+ContentFrame.Name = "ContentFrame"
+ContentFrame.Size = UDim2.new(1, 0, 1, -28)
+ContentFrame.Position = UDim2.new(0, 0, 0, 28)
+ContentFrame.BackgroundTransparency = 1
+ContentFrame.Parent = MainFrame
+
+-- Toggle Button 1: Auto Fish
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Name = "ToggleBtn"
+ToggleBtn.Size = UDim2.new(1, -20, 0, 32)
+ToggleBtn.Position = UDim2.new(0, 10, 0, 8)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 42, 102)
+ToggleBtn.Text = "Auto Fish: OFF"
+ToggleBtn.TextColor3 = Color3.fromRGB(220, 205, 245)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 13
+ToggleBtn.AutoButtonColor = false
+ToggleBtn.Parent = ContentFrame
+
+local BtnCorner = Instance.new("UICorner")
+BtnCorner.CornerRadius = UDim.new(0, 6)
+BtnCorner.Parent = ToggleBtn
+
+-- Toggle Button 2: Auto Sell All Fish
+local SellToggleBtn = Instance.new("TextButton")
+SellToggleBtn.Name = "SellToggleBtn"
+SellToggleBtn.Size = UDim2.new(1, -20, 0, 32)
+SellToggleBtn.Position = UDim2.new(0, 10, 0, 46)
+SellToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 42, 102)
+SellToggleBtn.Text = "Auto Sell All Fish: OFF"
+SellToggleBtn.TextColor3 = Color3.fromRGB(220, 205, 245)
+SellToggleBtn.Font = Enum.Font.GothamBold
+SellToggleBtn.TextSize = 12
+SellToggleBtn.AutoButtonColor = false
+SellToggleBtn.Parent = ContentFrame
+
+local SellBtnCorner = Instance.new("UICorner")
+SellBtnCorner.CornerRadius = UDim.new(0, 6)
+SellBtnCorner.Parent = SellToggleBtn
+
+-- Credit Label
+local CreditLabel = Instance.new("TextLabel")
+CreditLabel.Name = "CreditLabel"
+CreditLabel.Size = UDim2.new(1, -20, 0, 16)
+CreditLabel.Position = UDim2.new(0, 10, 0, 84)
+CreditLabel.BackgroundTransparency = 1
+CreditLabel.Text = "Credit: MiniHub"
+CreditLabel.TextColor3 = Color3.fromRGB(165, 138, 210)
+CreditLabel.Font = Enum.Font.GothamMedium
+CreditLabel.TextSize = 11
+CreditLabel.TextXAlignment = Enum.TextXAlignment.Center
+CreditLabel.Parent = ContentFrame
+
+-- Center GUI initially
+task.defer(function()
+    local vp = ScreenGui.AbsoluteSize
+    if vp.X > 0 and vp.Y > 0 then
+        MainFrame.Position = UDim2.fromOffset(math.floor((vp.X - 225) * 0.5), math.floor(vp.Y * 0.18))
+    end
+end)
+
+-- Minimize "-" and Close "X" button handlers
+local isMinimized = false
+trackConnection(MinimizeBtn.MouseButton1Click:Connect(function()
+    isMinimized = not isMinimized
+    ContentFrame.Visible = not isMinimized
+    if isMinimized then
+        MainFrame.Size = UDim2.new(0, 225, 0, 28)
+        MinimizeBtn.Text = "+"
+    else
+        MainFrame.Size = UDim2.new(0, 225, 0, 136)
+        MinimizeBtn.Text = "-"
+    end
+end))
+
+trackConnection(CloseBtn.MouseButton1Click:Connect(function()
+    if type(env.MiniHubCleanup) == "function" then
+        env.MiniHubCleanup()
+    end
+end))
+
+-- FREE DRAGGING (Supports dragging anywhere, including off-screen edges)
+local dragOffset = Vector2.zero
+
+trackConnection(TitleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isDragging = true
+        dragOffset = Vector2.new(input.Position.X, input.Position.Y) - MainFrame.AbsolutePosition
+    end
+end))
+
+trackConnection(UserInputService.InputChanged:Connect(function(input)
+    if not isDragging then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        local newX = input.Position.X - dragOffset.X
+        local newY = input.Position.Y - dragOffset.Y
+        MainFrame.Position = UDim2.fromOffset(newX, newY)
+    end
+end))
+
+trackConnection(UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        isDragging = false
+    end
+end))
+
+-- Control variables & state tracking
+local isEnabled = false
+local isAutoSellEnabled = false
+local lastSellAttempt = 0
+local currentShakeTarget = nil
+local lastPlayerRatio = nil
+local lastFishRatio = nil
+local castState = "CASTING"
+local castReleasedTime = 0
+local reelEndedTime = 0
+local wasInReel = false
+local lastEquipAttempt = 0
+
+-- Check backpack -> inventory -> itemContainer for any ImageButton and invoke SellAll
+local function processAutoSellAll()
+    if not isScriptAlive or not isAutoSellEnabled then return end
+    if tick() - lastSellAttempt < 0.5 then return end
+
+    local backpackUI = PlayerGui:FindFirstChild("backpack") or LocalPlayer:FindFirstChild("backpack")
+    if not backpackUI then return end
+
+    local inventory = backpackUI:FindFirstChild("inventory", true)
+    if not inventory then return end
+
+    local itemContainer = inventory:FindFirstChild("itemContainer", true)
+    if not itemContainer then return end
+
+    local hasItemButton = false
+    for _, child in ipairs(itemContainer:GetDescendants()) do
+        if child:IsA("ImageButton") then
+            hasItemButton = true
+            break
+        end
+    end
+
+    if hasItemButton then
+        local events = ReplicatedStorage:FindFirstChild("events")
+        local sellAllRemote = events and events:FindFirstChild("SellAll")
+        if sellAllRemote and sellAllRemote:IsA("RemoteFunction") then
+            lastSellAttempt = tick()
+            task.spawn(function()
+                pcall(function()
+                    sellAllRemote:InvokeServer()
+                end)
+            end)
+        end
+    end
+end
+
+-- Check if player has a Tool with "Rod" equipped; if not, auto-equip from Backpack
+local function ensureRodEquipped()
+    local char = LocalPlayer.Character
+    if not char then return false end
+
+    for _, item in ipairs(char:GetChildren()) do
+        if item:IsA("Tool") and string.find(string.lower(item.Name), "rod", 1, true) then
+            return true
+        end
+    end
+
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if backpack and humanoid and humanoid.Health > 0 then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item:IsA("Tool") and string.find(string.lower(item.Name), "rod", 1, true) then
+                if tick() - lastEquipAttempt >= 0.35 then
+                    lastEquipAttempt = tick()
+                    pcall(function()
+                        humanoid:EquipTool(item)
+                    end)
+                end
+                return false
+            end
+        end
+    end
+
+    return false
+end
+
+-- Instant click helper for ImageButton (Isolated from MiniHub GUI)
+local function instantClickButton(btn)
+    if not isScriptAlive or isDragging or not btn or not btn.Parent or not btn.Visible then return end
+    
+    if type(firesignal) == "function" then
+        pcall(function()
+            firesignal(btn.MouseButton1Click)
+            firesignal(btn.Activated)
+        end)
+    end
+
+    local pos = btn.AbsolutePosition
+    local size = btn.AbsoluteSize
+    if size.X > 1 and size.Y > 1 then
+        local inset = GuiService:GetGuiInset()
+        local cx = pos.X + size.X / 2
+        local cy = pos.Y + size.Y / 2 + inset.Y
+
+        if not isPointInsideMiniHub(cx, cy) then
+            pcall(function()
+                if UserInputService.MouseEnabled then
+                    VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+                    VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+                end
+                if UserInputService.TouchEnabled then
+                    VirtualInputManager:SendTouchEvent(1, 0, cx, cy)
+                    VirtualInputManager:SendTouchEvent(1, 2, cx, cy)
+                end
+            end)
+        end
+    end
+end
+
+-- Dispatch hold/release input at safe point outside GUI (PC + Mobile)
+local function dispatchHoldInput(hold)
+    if not isScriptAlive then return end
+    if hold and isDragging then return end
+
+    local cx, cy = getSafeInputPoint()
+    local cam = workspace.CurrentCamera
+
+    pcall(function()
+        if UserInputService.MouseEnabled then
+            VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, hold, game, 1)
+            if hold then
+                VirtualUser:Button1Down(Vector2.new(cx, cy), cam and cam.CFrame or CFrame.new())
+            else
+                VirtualUser:Button1Up(Vector2.new(cx, cy), cam and cam.CFrame or CFrame.new())
+            end
+        end
+        if UserInputService.TouchEnabled then
+            VirtualInputManager:SendTouchEvent(2, hold and 0 or 2, cx, cy)
+        end
+    end)
+end
+
+-- Manage hold/release state cleanly without jitter
+local function setHoldState(hold, force)
+    if not isScriptAlive then return end
+    if not force and isHolding == hold then
+        return
+    end
+    isHolding = hold
+    dispatchHoldInput(hold)
+end
+
+-- Check if bar size has grown from bottom to full powerbar
+local function isBarFullPowerbar()
+    local char = LocalPlayer.Character
+    if not char then return false, nil end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false, nil end
+    local powerGui = hrp:FindFirstChild("power")
+    if not powerGui or (powerGui:IsA("BillboardGui") and not powerGui.Enabled) then
+        return false, nil
+    end
+    local powerbar = powerGui:FindFirstChild("powerbar", true)
+    if not powerbar or not powerbar.Visible then
+        return false, nil
+    end
+
+    local bar = powerbar:FindFirstChild("bar", true)
+    if not bar then
+        return false, nil
+    end
+
+    if bar.Parent == powerbar then
+        local ratio = bar.Size.Y.Scale
+        return ratio >= 0.99, ratio
+    end
+
+    if powerbar.AbsoluteSize.Y > 0 then
+        local ratio = bar.AbsoluteSize.Y / powerbar.AbsoluteSize.Y
+        return ratio >= 0.99, ratio
+    end
+
+    return false, nil
+end
+
+-- Reset tracking when viewport size or focus changes
+local function onViewportChanged()
+    if not isScriptAlive then return end
+    lastPlayerRatio = nil
+    lastFishRatio = nil
+    if isHolding then
+        setHoldState(true, true)
+    end
+end
+
+if workspace.CurrentCamera then
+    trackConnection(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(onViewportChanged))
+end
+trackConnection(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    if workspace.CurrentCamera then
+        trackConnection(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(onViewportChanged))
+    end
+end))
+trackConnection(UserInputService.WindowFocused:Connect(function()
+    lastPlayerRatio = nil
+    lastFishRatio = nil
+    if isScriptAlive and isEnabled and isHolding then
+        setHoldState(true, true)
+    end
+end))
+
+-- Pick a random valid ImageButton inside safezone
+local function getRandomShakeButton(safezone)
+    local outsideButtons = {}
+    local allButtons = {}
+    local inset = GuiService:GetGuiInset()
+
+    for _, child in ipairs(safezone:GetDescendants()) do
+        if child:IsA("ImageButton") and child.Visible and child.AbsoluteSize.X > 1 and child.AbsoluteSize.Y > 1 then
+            table.insert(allButtons, child)
+            local cx = child.AbsolutePosition.X + child.AbsoluteSize.X / 2
+            local cy = child.AbsolutePosition.Y + child.AbsoluteSize.Y / 2 + inset.Y
+            if not isPointInsideMiniHub(cx, cy) then
+                table.insert(outsideButtons, child)
+            end
+        end
+    end
+
+    if #outsideButtons > 0 then
+        return outsideButtons[math.random(1, #outsideButtons)]
+    elseif #allButtons > 0 then
+        return allButtons[math.random(1, #allButtons)]
+    end
+    return nil
+end
+
+-- Instant reaction listener for shakeui
+local function bindInstantShake(shakeui)
+    if not isScriptAlive or not isEnabled then return end
+    if not ensureRodEquipped() then return end
+    if isHolding then setHoldState(false, true) end
+    
+    task.spawn(function()
+        local safezone = shakeui:WaitForChild("safezone", 2)
+        if not isScriptAlive or not safezone then return end
+        
+        local btn = getRandomShakeButton(safezone)
+        if btn then
+            currentShakeTarget = btn
+            instantClickButton(btn)
+        end
+
+        trackConnection(safezone.DescendantAdded:Connect(function(desc)
+            if not isScriptAlive or not isEnabled or not shakeui.Parent then return end
+            if not ensureRodEquipped() then return end
+            if desc:IsA("ImageButton") then
+                task.defer(function()
+                    if isScriptAlive and desc.Visible and isEnabled and ensureRodEquipped() then
+                        currentShakeTarget = desc
+                        instantClickButton(desc)
+                    end
+                end)
+            end
+        end))
+    end)
+end
+
+trackConnection(PlayerGui.ChildAdded:Connect(function(child)
+    if isScriptAlive and child.Name == "shakeui" then
+        bindInstantShake(child)
+    end
+end))
+
+-- Main RenderStepped Loop: Auto Sell -> Check Rod -> ShakeUI -> Reel -> 0.365s Cooldown -> Cast
+trackConnection(RunService.RenderStepped:Connect(function(dt)
+    if not isScriptAlive then return end
+
+    -- Run Auto Sell All Fish independently whenever toggled ON
+    if isAutoSellEnabled then
+        processAutoSellAll()
+    end
+
+    if not isEnabled then
+        if isHolding then setHoldState(false, true) end
+        lastPlayerRatio = nil
+        lastFishRatio = nil
+        wasInReel = false
+        return
+    end
+
+    -- 0. CHECK & AUTO-EQUIP TOOL WITH "ROD" IN NAME
+    if not ensureRodEquipped() then
+        if isHolding then
+            setHoldState(false, true)
+        end
+        lastPlayerRatio = nil
+        lastFishRatio = nil
+        wasInReel = false
+        castState = "CASTING"
+        return
+    end
+
+    -- 1. HANDLE SHAKEUI
+    local shakeui = PlayerGui:FindFirstChild("shakeui")
+    if shakeui and shakeui.Enabled ~= false then
+        if isHolding then setHoldState(false, true) end
+        lastPlayerRatio = nil
+        lastFishRatio = nil
+        wasInReel = false
+        castState = "CASTING"
+
+        local safezone = shakeui:FindFirstChild("safezone", true)
+        if safezone then
+            if not currentShakeTarget or not currentShakeTarget.Parent or not currentShakeTarget.Visible then
+                currentShakeTarget = getRandomShakeButton(safezone)
+            end
+            if currentShakeTarget then
+                instantClickButton(currentShakeTarget)
+            end
+        end
+        return
+    else
+        currentShakeTarget = nil
+    end
+
+    -- 2. HANDLE REEL (PD CONTROLLER)
+    local reel = PlayerGui:FindFirstChild("reel")
+    if reel and reel.Enabled ~= false then
+        wasInReel = true
+        local bar = reel:FindFirstChild("bar", true)
+        if bar and bar.AbsoluteSize.X > 1 then
+            local playerbar = bar:FindFirstChild("playerbar")
+            local fish = bar:FindFirstChild("fish")
+
+            if playerbar and fish then
+                castState = "CASTING"
+                
+                local safeDt = math.clamp(dt, 0.001, 0.1)
+                local barLeft = bar.AbsolutePosition.X
+                local barWidth = bar.AbsoluteSize.X
+                local pHalfRatio = (playerbar.AbsoluteSize.X / 2) / barWidth
+
+                local pRatio = ((playerbar.AbsolutePosition.X + playerbar.AbsoluteSize.X / 2) - barLeft) / barWidth
+                local fRatio = ((fish.AbsolutePosition.X + fish.AbsoluteSize.X / 2) - barLeft) / barWidth
+
+                local pVel = lastPlayerRatio and ((pRatio - lastPlayerRatio) / safeDt) or 0
+                local fVel = lastFishRatio and ((fRatio - lastFishRatio) / safeDt) or 0
+
+                lastPlayerRatio = pRatio
+                lastFishRatio = fRatio
+
+                local leftEdge = pRatio - pHalfRatio
+                local rightEdge = pRatio + pHalfRatio
+
+                if leftEdge <= 0.01 and fRatio <= pRatio + 0.015 then
+                    setHoldState(pVel < -0.05)
+                    return
+                elseif rightEdge >= 0.99 and fRatio >= pRatio - 0.015 then
+                    setHoldState(pVel <= 0.05)
+                    return
+                end
+
+                local errorRatio = fRatio - pRatio
+                local relativeVel = pVel - fVel
+                local lookAheadTime = 0.15
+                local predictedError = errorRatio - (relativeVel * lookAheadTime)
+                local deadzone = 0.004
+
+                if predictedError > deadzone then
+                    setHoldState(true)
+                elseif predictedError < -deadzone then
+                    setHoldState(false)
+                end
+            end
+        end
+        return
+    elseif wasInReel then
+        wasInReel = false
+        setHoldState(false, true)
+        castState = "COOLDOWN_AFTER_REEL"
+        reelEndedTime = tick()
+    end
+
+    -- 3. WAIT 0.365s AFTER REEL DISAPPEARS & CAST ROD
+    lastPlayerRatio = nil
+    lastFishRatio = nil
+
+    if castState == "COOLDOWN_AFTER_REEL" then
+        if isHolding then
+            setHoldState(false, true)
+        end
+        if tick() - reelEndedTime < 0.365 then
+            return
+        else
+            castState = "CASTING"
+        end
+    end
+
+    if castState == "CASTING" then
+        local isFull, ratio = isBarFullPowerbar()
+        if ratio ~= nil then
+            if isFull then
+                setHoldState(false, true)
+                castState = "WAITING_SHAKE"
+                castReleasedTime = tick()
+            else
+                setHoldState(true)
+            end
+        else
+            setHoldState(true)
+        end
+    elseif castState == "WAITING_SHAKE" then
+        if isHolding then
+            setHoldState(false, true)
+        end
+        if tick() - castReleasedTime > 5 then
+            castState = "CASTING"
+        end
+    end
+end))
+
+-- Toggle Button 1: Auto Fish
+trackConnection(ToggleBtn.MouseButton1Click:Connect(function()
+    if not isScriptAlive then return end
+    isEnabled = not isEnabled
+    if isEnabled then
+        ToggleBtn.Text = "Auto Fish: ON"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(130, 60, 235)
+        ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+        castState = "CASTING"
+        wasInReel = false
+
+        if ensureRodEquipped() then
+            local existingShake = PlayerGui:FindFirstChild("shakeui")
+            if existingShake then
+                bindInstantShake(existingShake)
+            elseif not PlayerGui:FindFirstChild("reel") then
+                setHoldState(true, true)
+            end
+        end
+    else
+        ToggleBtn.Text = "Auto Fish: OFF"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 42, 102)
+        ToggleBtn.TextColor3 = Color3.fromRGB(220, 205, 245)
+        castState = "CASTING"
+        wasInReel = false
+        setHoldState(false, true)
+    end
+end))
+
+-- Toggle Button 2: Auto Sell All Fish
+trackConnection(SellToggleBtn.MouseButton1Click:Connect(function()
+    if not isScriptAlive then return end
+    isAutoSellEnabled = not isAutoSellEnabled
+    if isAutoSellEnabled then
+        SellToggleBtn.Text = "Auto Sell All Fish: ON"
+        SellToggleBtn.BackgroundColor3 = Color3.fromRGB(130, 60, 235)
+        SellToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        processAutoSellAll()
+    else
+        SellToggleBtn.Text = "Auto Sell All Fish: OFF"
+        SellToggleBtn.BackgroundColor3 = Color3.fromRGB(65, 42, 102)
+        SellToggleBtn.TextColor3 = Color3.fromRGB(220, 205, 245)
+    end
+end))
