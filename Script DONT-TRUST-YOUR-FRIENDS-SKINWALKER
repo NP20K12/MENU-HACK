@@ -1,0 +1,1710 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local GuiParent = (gethui and gethui()) or CoreGui
+local GuiName = "MiniHub"
+
+if _G.MiniHubCleanup then
+    pcall(_G.MiniHubCleanup)
+end
+if GuiParent:FindFirstChild(GuiName) then
+    GuiParent[GuiName]:Destroy()
+end
+local pgOld = LocalPlayer:FindFirstChild("PlayerGui")
+if pgOld and pgOld:FindFirstChild("MiniHub_ModalHolder") then
+    pgOld.MiniHub_ModalHolder:Destroy()
+end
+
+local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+_G.MiniHub_DTYF = {
+    Services = {
+        Players = Players,
+        Workspace = Workspace,
+        ReplicatedStorage = ReplicatedStorage,
+        TweenService = TweenService,
+        RunService = RunService,
+        UserInputService = UserInputService,
+        VirtualInputManager = VirtualInputManager
+    },
+    LocalPlayer = LocalPlayer,
+    GuiParent = GuiParent,
+    GuiName = GuiName,
+    IsMobile = IsMobile,
+    IsRunning = true,
+    UnlockMouse = true,
+    PrevMouseBehavior = UserInputService.MouseBehavior,
+    IsFlying = false,
+    Connections = {},
+    MultiSlotItems = {
+        ["goldbar"] = true,
+        ["dumbbell"] = true,
+        ["statue"] = true,
+        ["boombox"] = true,
+        ["safe"] = true
+    },
+    Config = {
+        AutoLoot = false,
+        LootMode = "Highest",
+        FlySpeed = 90,
+        SafeDistance = 42,
+        FloorIgnoreDist = 5,
+        EspMonster = false,
+        EspPlayer = false,
+        EspItem = false,
+        WalkSpeed = 13,
+        InfJump = false,
+        Noclip = false
+    }
+}
+
+local M = _G.MiniHub_DTYF
+local Workspace = M.Services.Workspace
+local ReplicatedStorage = M.Services.ReplicatedStorage
+local LocalPlayer = M.LocalPlayer
+
+function M.getRoot()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+function M.getObjectPosition(obj)
+    if not obj then return nil end
+    if obj:IsA("Model") then
+        return obj:GetPivot().Position
+    elseif obj:IsA("BasePart") then
+        return obj.Position
+    end
+    return nil
+end
+
+function M.getLiftFloor()
+    local mapModel = Workspace:FindFirstChild("Map")
+    local liftModel = mapModel and mapModel:FindFirstChild("Lift")
+    return liftModel and liftModel:FindFirstChild("Floor")
+end
+
+function M.getDropRemote()
+    local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+    if not remotesFolder then return nil end
+    return remotesFolder:FindFirstChild("Drop")
+end
+
+function M.isMultiSlotItem(item)
+    if not item then return false end
+    local lowerName = string.lower(item.Name)
+    if M.MultiSlotItems[lowerName] then
+        return true
+    end
+    for key, _ in pairs(M.MultiSlotItems) do
+        if string.find(lowerName, key, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+function M.getRequiredSlotsForItem(item)
+    return M.isMultiSlotItem(item) and 2 or 1
+end
+
+function M.triggerItemPrompt(item)
+    if not item then return end
+    local prompt = item:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if not prompt then return end
+
+    for i = 1, 3 do
+        pcall(function()
+            if fireproximityprompt then
+                fireproximityprompt(prompt)
+            else
+                prompt:InputHoldBegin()
+                task.wait(prompt.HoldDuration or 0.03)
+                prompt:InputHoldEnd()
+            end
+        end)
+        task.wait(0.05)
+    end
+end
+
+local M = _G.MiniHub_DTYF
+local LocalPlayer = M.LocalPlayer
+
+function M.getSlotContainerFrame()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local hud = pg and pg:FindFirstChild("Hud")
+    local screen = hud and hud:FindFirstChild("Screen")
+    local scaled = screen and screen:FindFirstChild("Scaled")
+    local main = scaled and scaled:FindFirstChild("Main")
+    if not main then return nil end
+
+    for _, child in ipairs(main:GetChildren()) do
+        if child:IsA("Frame") and child:FindFirstChildOfClass("TextButton") then
+            return child
+        end
+    end
+    for _, child in ipairs(scaled:GetChildren()) do
+        if child:IsA("Frame") and child:FindFirstChildOfClass("TextButton") then
+            return child
+        end
+    end
+    return nil
+end
+
+function M.getStaminaFill()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local hud = pg and pg:FindFirstChild("Hud")
+    local screen = hud and hud:FindFirstChild("Screen")
+    local scaled = screen and screen:FindFirstChild("Scaled")
+    local main = scaled and scaled:FindFirstChild("Main")
+    if not main then return nil end
+
+    for _, child in ipairs(main:GetChildren()) do
+        if child:IsA("Frame") then
+            local fill = child:FindFirstChild("Fill", true)
+            if fill and fill:IsA("GuiObject") then
+                return fill
+            end
+        end
+    end
+    return nil
+end
+
+function M.isSlotOccupied(btn)
+    if not btn or not btn:IsA("TextButton") then return false end
+
+    local view = btn:FindFirstChild("View", true)
+    if not view or not view:IsA("ViewportFrame") then return false end
+
+    return view:FindFirstChildWhichIsA("Model", true) ~= nil
+end
+
+local M = _G.MiniHub_DTYF
+local VirtualInputManager = M.Services.VirtualInputManager
+local LocalPlayer = M.LocalPlayer
+
+local NumberKeyCodes = {
+    [1] = Enum.KeyCode.One,
+    [2] = Enum.KeyCode.Two,
+    [3] = Enum.KeyCode.Three,
+    [4] = Enum.KeyCode.Four,
+    [5] = Enum.KeyCode.Five,
+    [6] = Enum.KeyCode.Six,
+    [7] = Enum.KeyCode.Seven,
+    [8] = Enum.KeyCode.Eight,
+    [9] = Enum.KeyCode.Nine,
+    [0] = Enum.KeyCode.Zero
+}
+
+function M.getInventorySlots()
+    local targetFrame = M.getSlotContainerFrame()
+    if not targetFrame then return {} end
+
+    local slots = {}
+    for _, btn in ipairs(targetFrame:GetChildren()) do
+        if btn:IsA("TextButton") and btn.Visible then
+            local slotNum = 999
+            local numLbl = btn:FindFirstChild("Num", true)
+            if numLbl and numLbl:IsA("TextLabel") then
+                slotNum = tonumber(numLbl.Text:match("%d+")) or 999
+            else
+                for _, lbl in ipairs(btn:GetDescendants()) do
+                    if lbl:IsA("TextLabel") then
+                        local num = tonumber(lbl.Text:match("%d+"))
+                        if num then
+                            slotNum = num
+                            break
+                        end
+                    end
+                end
+            end
+
+            table.insert(slots, {
+                Button = btn,
+                HasItem = M.isSlotOccupied(btn),
+                SlotNumber = slotNum
+            })
+        end
+    end
+
+    table.sort(slots, function(a, b) return a.SlotNumber < b.SlotNumber end)
+    return slots
+end
+
+function M.getEmptySlotCount()
+    local slots = M.getInventorySlots()
+    if #slots == 0 then return 4 end
+    local emptyCount = 0
+    for _, slot in ipairs(slots) do
+        if not slot.HasItem then
+            emptyCount = emptyCount + 1
+        end
+    end
+    return emptyCount
+end
+
+function M.isInventoryFull()
+    local slots = M.getInventorySlots()
+    if #slots == 0 then return false end
+    return M.getEmptySlotCount() == 0
+end
+
+function M.isInventoryEmpty()
+    local slots = M.getInventorySlots()
+    if #slots == 0 then return true end
+    return M.getEmptySlotCount() == #slots
+end
+
+function M.smoothEquipSlot(slotData)
+    if not slotData or not slotData.Button then return false end
+    local btn = slotData.Button
+    local num = slotData.SlotNumber
+    if not btn.Parent or not M.isSlotOccupied(btn) then return false end
+
+    local fired = false
+    if getconnections then
+        pcall(function()
+            local connections = getconnections(btn.Activated)
+            for _, conn in ipairs(connections) do
+                if conn.Enabled ~= false then
+                    conn:Fire()
+                    fired = true
+                end
+            end
+        end)
+        if not fired then
+            pcall(function()
+                for _, conn in ipairs(getconnections(btn.MouseButton1Click)) do
+                    if conn.Enabled ~= false then
+                        conn:Fire()
+                        fired = true
+                    end
+                end
+            end)
+        end
+    end
+
+    if not M.IsMobile and not fired then
+        local keyCode = NumberKeyCodes[num]
+        if keyCode then
+            pcall(function()
+                VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+                VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+            end)
+        end
+    end
+
+    if not fired then
+        pcall(function()
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+            if hum and backpack then
+                local tools = {}
+                for _, item in ipairs(backpack:GetChildren()) do
+                    if item:IsA("Tool") then table.insert(tools, item) end
+                end
+                if tools[num] then hum:EquipTool(tools[num]) end
+            end
+        end)
+    end
+
+    return true
+end
+local M = _G.MiniHub_DTYF
+
+function M.createSimpleBillboard(parent, text, color)
+    local bg = parent:FindFirstChild("MiniHub_ESP_Tag")
+    if not bg then
+        bg = Instance.new("BillboardGui")
+        bg.Name = "MiniHub_ESP_Tag"
+        bg.Size = UDim2.new(0, 200, 0, 40)
+        bg.StudsOffset = Vector3.new(0, 3.2, 0)
+        bg.AlwaysOnTop = true
+        bg.Parent = parent
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = "Label"
+        lbl.Size = UDim2.new(1, 0, 1, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.TextStrokeTransparency = 0.2
+        lbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 13
+        lbl.Parent = bg
+    end
+    bg.Label.Text = text
+    bg.Label.TextColor3 = color
+    return bg.Label
+end
+
+function M.applyHighlight(target, name, fillColor)
+    local hl = target:FindFirstChild(name)
+    if not hl then
+        hl = Instance.new("Highlight")
+        hl.Name = name
+        hl.Adornee = target
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.FillTransparency = 0.5
+        hl.OutlineColor = Color3.new(1, 1, 1)
+        hl.OutlineTransparency = 0
+        hl.Parent = target
+    end
+    hl.FillColor = fillColor
+end
+
+function M.syncPlayerSlotsToBillboard(slotsHolder)
+    local sourceFrame = M.getSlotContainerFrame()
+    for _, child in ipairs(slotsHolder:GetChildren()) do
+        if child:IsA("GuiObject") then child:Destroy() end
+    end
+    if not sourceFrame then return end
+
+    local visibleButtons = {}
+    for _, btn in ipairs(sourceFrame:GetChildren()) do
+        if btn:IsA("TextButton") and btn.Visible then
+            table.insert(visibleButtons, btn)
+        end
+    end
+
+    table.sort(visibleButtons, function(a, b)
+        local nA = a:FindFirstChild("Num", true)
+        local nB = b:FindFirstChild("Num", true)
+        local vA = (nA and tonumber(nA.Text:match("%d+"))) or a.LayoutOrder or 0
+        local vB = (nB and tonumber(nB.Text:match("%d+"))) or b.LayoutOrder or 0
+        return vA < vB
+    end)
+
+    for idx, srcBtn in ipairs(visibleButtons) do
+        local slotFrame = Instance.new("Frame")
+        slotFrame.Name = srcBtn.Name
+        slotFrame.Size = UDim2.new(0, 32, 0, 32)
+        slotFrame.BackgroundColor3 = srcBtn.BackgroundColor3
+        slotFrame.BackgroundTransparency = srcBtn.BackgroundTransparency
+        slotFrame.BorderSizePixel = 0
+        slotFrame.LayoutOrder = idx
+        slotFrame.Parent = slotsHolder
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 4)
+        corner.Parent = slotFrame
+
+        local srcBrackets = srcBtn:FindFirstChild("Brackets", true)
+        if srcBrackets and srcBrackets:IsA("ImageLabel") then
+            local brClone = srcBrackets:Clone()
+            brClone.Size = srcBrackets.Size
+            brClone.Position = srcBrackets.Position
+            brClone.Parent = slotFrame
+        end
+
+        local srcView = srcBtn:FindFirstChild("View", true)
+        if srcView and srcView:IsA("ViewportFrame") then
+            local viewClone = srcView:Clone()
+            viewClone.Size = srcView.Size
+            viewClone.Position = srcView.Position
+            viewClone.Parent = slotFrame
+            local srcCam = srcView:FindFirstChildOfClass("Camera")
+            local clonedCam = viewClone:FindFirstChildOfClass("Camera")
+            if srcCam and clonedCam then
+                viewClone.CurrentCamera = clonedCam
+            end
+        end
+
+        local srcNum = srcBtn:FindFirstChild("Num", true)
+        if srcNum and srcNum:IsA("TextLabel") then
+            local numClone = srcNum:Clone()
+            numClone.Size = srcNum.Size
+            numClone.Position = srcNum.Position
+            numClone.Parent = slotFrame
+        end
+
+        for _, child in ipairs(srcBtn:GetChildren()) do
+            if child:IsA("TextLabel") and child.Name ~= "Num" then
+                local txtClone = child:Clone()
+                txtClone.Parent = slotFrame
+            end
+        end
+    end
+end
+
+local M = _G.MiniHub_DTYF
+local Config = M.Config
+
+function M.updatePlayerESP(plr)
+    local char = plr.Character
+    if not char then return end
+
+    if not Config.EspPlayer then
+        if char:FindFirstChild("MiniHub_PlayerHL") then char.MiniHub_PlayerHL:Destroy() end
+        if char:FindFirstChild("MiniHub_PlayerESP") then char.MiniHub_PlayerESP:Destroy() end
+        return
+    end
+
+    M.applyHighlight(char, "MiniHub_PlayerHL", Color3.fromRGB(50, 170, 255))
+
+    local bg = char:FindFirstChild("MiniHub_PlayerESP")
+    if not bg then
+        bg = Instance.new("BillboardGui")
+        bg.Name = "MiniHub_PlayerESP"
+        bg.Size = UDim2.new(0, 220, 0, 95)
+        bg.StudsOffset = Vector3.new(0, 4.2, 0)
+        bg.AlwaysOnTop = true
+        bg.Parent = char
+
+        local nameLbl = Instance.new("TextLabel")
+        nameLbl.Name = "NameLabel"
+        nameLbl.Size = UDim2.new(1, 0, 0, 18)
+        nameLbl.Position = UDim2.new(0, 0, 0, 0)
+        nameLbl.BackgroundTransparency = 1
+        nameLbl.Text = plr.Name
+        nameLbl.TextColor3 = Color3.new(1, 1, 1)
+        nameLbl.TextStrokeTransparency = 0.2
+        nameLbl.Font = Enum.Font.GothamBold
+        nameLbl.TextSize = 13
+        nameLbl.Parent = bg
+
+        local hpBg = Instance.new("Frame")
+        hpBg.Name = "HealthBg"
+        hpBg.Size = UDim2.new(0.85, 0, 0, 14)
+        hpBg.Position = UDim2.new(0.075, 0, 0, 20)
+        hpBg.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+        hpBg.BorderSizePixel = 0
+        hpBg.Parent = bg
+        Instance.new("UICorner", hpBg).CornerRadius = UDim.new(0, 4)
+
+        local hpFill = Instance.new("Frame")
+        hpFill.Name = "Fill"
+        hpFill.Size = UDim2.new(1, 0, 1, 0)
+        hpFill.BackgroundColor3 = Color3.fromRGB(84, 226, 112)
+        hpFill.BorderSizePixel = 0
+        hpFill.Parent = hpBg
+        Instance.new("UICorner", hpFill).CornerRadius = UDim.new(0, 4)
+
+        local hpText = Instance.new("TextLabel")
+        hpText.Name = "ValueText"
+        hpText.Size = UDim2.new(1, 0, 1, 0)
+        hpText.BackgroundTransparency = 1
+        hpText.Text = "100/100"
+        hpText.TextColor3 = Color3.new(1, 1, 1)
+        hpText.TextStrokeTransparency = 0.25
+        hpText.Font = Enum.Font.GothamBold
+        hpText.TextSize = 11
+        hpText.Parent = hpBg
+
+        local stamBg = Instance.new("Frame")
+        stamBg.Name = "StaminaBg"
+        stamBg.Size = UDim2.new(0.85, 0, 0, 12)
+        stamBg.Position = UDim2.new(0.075, 0, 0, 36)
+        stamBg.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+        stamBg.BorderSizePixel = 0
+        stamBg.Parent = bg
+        Instance.new("UICorner", stamBg).CornerRadius = UDim.new(0, 4)
+
+        local stamFill = Instance.new("Frame")
+        stamFill.Name = "Fill"
+        stamFill.Size = UDim2.new(1, 0, 1, 0)
+        stamFill.BackgroundColor3 = Color3.fromRGB(236, 196, 60)
+        stamFill.BorderSizePixel = 0
+        stamFill.Parent = stamBg
+        Instance.new("UICorner", stamFill).CornerRadius = UDim.new(0, 4)
+
+        local stamText = Instance.new("TextLabel")
+        stamText.Name = "ValueText"
+        stamText.Size = UDim2.new(1, 0, 1, 0)
+        stamText.BackgroundTransparency = 1
+        stamText.Text = "100%"
+        stamText.TextColor3 = Color3.new(1, 1, 1)
+        stamText.TextStrokeTransparency = 0.25
+        stamText.Font = Enum.Font.GothamBold
+        stamText.TextSize = 10
+        stamText.Parent = stamBg
+
+        local slotsHolder = Instance.new("Frame")
+        slotsHolder.Name = "SlotsHolder"
+        slotsHolder.Size = UDim2.new(1, 0, 0, 36)
+        slotsHolder.Position = UDim2.new(0, 0, 0, 52)
+        slotsHolder.BackgroundTransparency = 1
+        slotsHolder.Parent = bg
+
+        local listLayout = Instance.new("UIListLayout")
+        listLayout.FillDirection = Enum.FillDirection.Horizontal
+        listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+        listLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+        listLayout.Padding = UDim.new(0, 4)
+        listLayout.Parent = slotsHolder
+    end
+
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        local hp = math.floor(hum.Health)
+        local maxHp = math.floor(hum.MaxHealth)
+        local ratio = maxHp > 0 and math.clamp(hum.Health / hum.MaxHealth, 0, 1) or 0
+        bg.HealthBg.Fill.Size = UDim2.new(ratio, 0, 1, 0)
+        bg.HealthBg.ValueText.Text = tostring(hp) .. "/" .. tostring(maxHp)
+    end
+
+    local stamRatio = 1
+    local hudStamFill = M.getStaminaFill()
+    if hudStamFill then
+        stamRatio = math.clamp(hudStamFill.Size.X.Scale, 0, 1)
+    end
+    bg.StaminaBg.Fill.Size = UDim2.new(stamRatio, 0, 1, 0)
+    bg.StaminaBg.ValueText.Text = tostring(math.floor(stamRatio * 100 + 0.5)) .. "%"
+
+    M.syncPlayerSlotsToBillboard(bg.SlotsHolder)
+end
+
+local M = _G.MiniHub_DTYF
+local Players = M.Services.Players
+local Workspace = M.Services.Workspace
+local LocalPlayer = M.LocalPlayer
+local Config = M.Config
+
+local function getItemTierColor(val)
+    if val >= 1000 then
+        return Color3.fromRGB(255, 225, 65)
+    elseif val >= 100 then
+        return Color3.fromRGB(45, 245, 255)
+    else
+        return Color3.fromRGB(175, 115, 255)
+    end
+end
+
+task.spawn(function()
+    while M.IsRunning do
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if obj:IsA("Model") then
+                local isTargetMonster = (obj.Name == "Monster") or (obj:GetAttribute("Copy") == true)
+                if Config.EspMonster and isTargetMonster then
+                    M.applyHighlight(obj, "MiniHub_MonsterHL", Color3.fromRGB(255, 35, 35))
+                    M.createSimpleBillboard(obj, "Monster", Color3.fromRGB(255, 70, 70))
+                else
+                    if obj:FindFirstChild("MiniHub_MonsterHL") then obj.MiniHub_MonsterHL:Destroy() end
+                    if obj:FindFirstChild("MiniHub_ESP_Tag") then obj.MiniHub_ESP_Tag:Destroy() end
+                end
+            end
+        end
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                M.updatePlayerESP(plr)
+            end
+        end
+
+        local pickups = Workspace:FindFirstChild("Pickups")
+        if pickups then
+            for _, item in ipairs(pickups:GetChildren()) do
+                if Config.EspItem then
+                    local val = tonumber(item:GetAttribute("Value")) or 0
+                    local tierColor = getItemTierColor(val)
+                    M.applyHighlight(item, "MiniHub_ItemHL", tierColor)
+                    local displayStr = item.Name .. "[" .. tostring(val) .. "$]"
+                    M.createSimpleBillboard(item, displayStr, tierColor)
+                else
+                    if item:FindFirstChild("MiniHub_ItemHL") then item.MiniHub_ItemHL:Destroy() end
+                    if item:FindFirstChild("MiniHub_ESP_Tag") then item.MiniHub_ESP_Tag:Destroy() end
+                end
+            end
+        end
+
+        task.wait(0.35)
+    end
+end)
+
+local M = _G.MiniHub_DTYF
+local Workspace = M.Services.Workspace
+local Config = M.Config
+
+function M.cancelCurrentTween()
+    M.IsFlying = false
+    local hrp = M.getRoot()
+    if hrp and hrp:FindFirstChild("MiniHub_FlyVelocity") then
+        hrp.MiniHub_FlyVelocity:Destroy()
+    end
+end
+
+function M.getActiveMonsters()
+    local list = {}
+    for _, obj in ipairs(Workspace:GetChildren()) do
+        if obj:IsA("Model") and (obj.Name == "Monster" or obj:GetAttribute("Copy") == true) then
+            local mPos = M.getObjectPosition(obj)
+            if mPos then
+                table.insert(list, mPos)
+            end
+        end
+    end
+    return list
+end
+
+function M.isPositionNearAnyMonster(pos)
+    if not pos then return false end
+    for _, mPos in ipairs(M.getActiveMonsters()) do
+        if (pos - mPos).Magnitude <= Config.SafeDistance then
+            return true
+        end
+    end
+    return false
+end
+
+function M.isItemTouchingOrNearFloor(item, itemPos)
+    local floorPart = M.getLiftFloor()
+    if not floorPart then return false end
+
+    if itemPos and (itemPos - floorPart.Position).Magnitude <= Config.FloorIgnoreDist then
+        return true
+    end
+
+    local floorCF, floorSize = floorPart.CFrame, floorPart.Size
+    local halfSize = (floorSize * 0.5) + Vector3.new(5, 5, 5)
+
+    local function checkPart(part)
+        if not part or not part:IsA("BasePart") then return false end
+        local rel = floorCF:PointToObjectSpace(part.Position)
+        if math.abs(rel.X) <= halfSize.X and math.abs(rel.Y) <= halfSize.Y and math.abs(rel.Z) <= halfSize.Z then
+            return true
+        end
+        for _, touching in ipairs(part:GetTouchingParts()) do
+            if touching == floorPart then
+                return true
+            end
+        end
+        return false
+    end
+
+    if item:IsA("BasePart") then
+        if checkPart(item) then return true end
+    elseif item:IsA("Model") then
+        for _, desc in ipairs(item:GetDescendants()) do
+            if desc:IsA("BasePart") and checkPart(desc) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+local M = _G.MiniHub_DTYF
+local RunService = M.Services.RunService
+local Config = M.Config
+
+function M.flyToPosition(targetPos, stopCondition)
+    local hrp = M.getRoot()
+    if not hrp or not targetPos then return false end
+
+    M.IsFlying = true
+    local bv = hrp:FindFirstChild("MiniHub_FlyVelocity") or Instance.new("BodyVelocity")
+    bv.Name = "MiniHub_FlyVelocity"
+    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bv.Velocity = Vector3.new(0, 0, 0)
+    bv.Parent = hrp
+
+    local lastTick = tick()
+    local reached = false
+
+    while M.IsFlying and Config.AutoLoot and M.IsRunning do
+        local now = tick()
+        local dt = math.clamp(now - lastTick, 0.005, 0.06)
+        lastTick = now
+
+        hrp = M.getRoot()
+        if not hrp then break end
+
+        if stopCondition and stopCondition() then
+            break
+        end
+
+        local dest = targetPos + Vector3.new(0, 2.5, 0)
+        local curPos = hrp.Position
+        local toDest = dest - curPos
+        local dist = toDest.Magnitude
+
+        if dist <= 3.5 then
+            reached = true
+            break
+        end
+
+        local moveDir = toDest.Unit
+        local avoidRadius = Config.SafeDistance + 10
+
+        for _, mPos in ipairs(M.getActiveMonsters()) do
+            local away = curPos - mPos
+            local mDist = away.Magnitude
+            if mDist < avoidRadius and mDist > 0.1 then
+                local flatAway = Vector3.new(away.X, 0, away.Z)
+                if flatAway.Magnitude < 0.1 then
+                    flatAway = Vector3.new(1, 0, 0)
+                else
+                    flatAway = flatAway.Unit
+                end
+                local sideTangent = Vector3.new(-flatAway.Z, 0, flatAway.X)
+                if sideTangent:Dot(moveDir) < 0 then
+                    sideTangent = -sideTangent
+                end
+                local weight = math.clamp((avoidRadius - mDist) / avoidRadius, 0.2, 1.5)
+                moveDir = (moveDir + (flatAway * 1.4 + sideTangent * 1.1 + Vector3.new(0, 0.65, 0)) * weight).Unit
+            end
+        end
+
+        local speed = math.clamp(Config.FlySpeed, 50, 150)
+        local step = math.min(dist, speed * dt)
+        local nextPos = curPos + moveDir * step
+
+        hrp.CFrame = CFrame.new(nextPos, nextPos + Vector3.new(moveDir.X, 0, moveDir.Z))
+        bv.Velocity = Vector3.new(0, 0, 0)
+        RunService.Heartbeat:Wait()
+    end
+
+    M.IsFlying = false
+    if bv and bv.Parent then bv:Destroy() end
+    return reached
+end
+
+local M = _G.MiniHub_DTYF
+local Workspace = M.Services.Workspace
+local Config = M.Config
+
+local function selectTargetItem()
+    local pickups = Workspace:FindFirstChild("Pickups")
+    if not pickups then return nil, false end
+
+    local hrp = M.getRoot()
+    if not hrp then return nil, false end
+
+    local emptySlots = M.getEmptySlotCount()
+    if emptySlots <= 0 then return nil, false end
+
+    local allItems = {}
+    for _, item in ipairs(pickups:GetChildren()) do
+        local pos = M.getObjectPosition(item)
+        if pos and not M.isItemTouchingOrNearFloor(item, pos) then
+            local requiredSlots = M.getRequiredSlotsForItem(item)
+            local canFit = emptySlots >= requiredSlots
+
+            if canFit then
+                local val = tonumber(item:GetAttribute("Value")) or 0
+                local isSafe = not M.isPositionNearAnyMonster(pos)
+                table.insert(allItems, {
+                    Object = item,
+                    Position = pos,
+                    Value = val,
+                    IsSafe = isSafe,
+                    DistToPlayer = (hrp.Position - pos).Magnitude
+                })
+            end
+        end
+    end
+
+    if #allItems == 0 then return nil, false end
+
+    if Config.LootMode == "Highest" then
+        local maxVal = -math.huge
+        for _, data in ipairs(allItems) do
+            if data.Value > maxVal then maxVal = data.Value end
+        end
+
+        local highestItems = {}
+        for _, data in ipairs(allItems) do
+            if data.Value == maxVal then
+                table.insert(highestItems, data)
+            end
+        end
+
+        table.sort(highestItems, function(a, b) return a.DistToPlayer < b.DistToPlayer end)
+        for _, data in ipairs(highestItems) do
+            if data.IsSafe then
+                return data.Object, true
+            end
+        end
+
+        for _, data in ipairs(allItems) do
+            if data.IsSafe then
+                return data.Object, true
+            end
+        end
+    else
+        local safeItems = {}
+        for _, data in ipairs(allItems) do
+            if data.IsSafe then
+                table.insert(safeItems, data.Object)
+            end
+        end
+        if #safeItems > 0 then
+            return safeItems[math.random(1, #safeItems)], true
+        end
+    end
+
+    return nil, false
+end
+
+function M.getRemainingLootItemCount()
+    local pickups = Workspace:FindFirstChild("Pickups")
+    if not pickups then return nil end
+    local count = 0
+    for _, item in ipairs(pickups:GetChildren()) do
+        local pos = M.getObjectPosition(item)
+        if pos and not M.isItemTouchingOrNearFloor(item, pos) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+function M.finishAutoLootAtElevator()
+    if not Config.AutoLoot or not M.IsRunning then return false end
+    local floorPart = M.getLiftFloor()
+    if not floorPart or not floorPart.Parent or not M.getRoot() then return false end
+    M.cancelCurrentTween()
+    M.flyToPosition(floorPart.Position, function()
+        return not Config.AutoLoot or not M.IsRunning or not floorPart.Parent
+    end)
+    if not floorPart.Parent or not Config.AutoLoot or not M.IsRunning then return false end
+    local root = M.getRoot()
+    if not root then return false end
+    root.CFrame = CFrame.new(floorPart.Position + Vector3.new(0, 3, 0))
+    Config.AutoLoot = false
+    if M.setAutoLootToggle then M.setAutoLootToggle(false) end
+    return true
+end
+
+task.spawn(function()
+    while M.IsRunning do
+        task.wait(0.1)
+        if not Config.AutoLoot then continue end
+
+        local hrp = M.getRoot()
+        local dropRemote = M.getDropRemote()
+        if not hrp then continue end
+
+        if M.isInventoryFull() then
+            M.cancelCurrentTween()
+            local floorPart = M.getLiftFloor()
+
+            if floorPart then
+                M.flyToPosition(floorPart.Position, function()
+                    return not Config.AutoLoot or not floorPart.Parent or M.isInventoryEmpty()
+                end)
+                task.wait(0.12)
+
+                while Config.AutoLoot and not M.isInventoryEmpty() and M.IsRunning do
+                    local slots = M.getInventorySlots()
+                    for _, slot in ipairs(slots) do
+                        if not Config.AutoLoot or M.isInventoryEmpty() then break end
+                        if M.isSlotOccupied(slot.Button) then
+                            if M.smoothEquipSlot(slot) then
+                                task.wait(0.02)
+                                if dropRemote and dropRemote:IsA("RemoteEvent") then
+                                    dropRemote:FireServer()
+                                end
+                                task.wait(0.03)
+                            end
+                        end
+                    end
+                    task.wait(0.08)
+                end
+            end
+            continue
+        end
+
+        local targetItem, isSafe = selectTargetItem()
+        if not targetItem or not isSafe then
+            local remainingItems = M.getRemainingLootItemCount()
+            if remainingItems == 0 then
+                if M.finishAutoLootAtElevator() then break end
+            end
+            continue
+        end
+
+        local requiredSlots = M.getRequiredSlotsForItem(targetItem)
+        local reached = M.flyToPosition(M.getObjectPosition(targetItem), function()
+            if not targetItem or not targetItem.Parent then return true end
+            if M.getEmptySlotCount() < requiredSlots then return true end
+            local pos = M.getObjectPosition(targetItem)
+            return M.isPositionNearAnyMonster(pos) or M.isItemTouchingOrNearFloor(targetItem, pos)
+        end)
+
+        if reached and targetItem and targetItem.Parent and Config.AutoLoot then
+            M.triggerItemPrompt(targetItem)
+            task.wait(0.1)
+        end
+    end
+end)
+
+local M = _G.MiniHub_DTYF
+local RunService = M.Services.RunService
+local UserInputService = M.Services.UserInputService
+local LocalPlayer = M.LocalPlayer
+local Config = M.Config
+
+local lastAppliedSpeed = nil
+local trackedHumanoid = nil
+
+M.Connections.RenderStepped = RunService.RenderStepped:Connect(function()
+    if not M.IsRunning then return end
+
+    if not M.IsMobile then
+        if M.UnlockMouse then
+            UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+            UserInputService.MouseIconEnabled = true
+            if M.CustomCursor then
+                local mLoc = UserInputService:GetMouseLocation()
+                M.CustomCursor.Position = UDim2.fromOffset(mLoc.X, mLoc.Y)
+                M.CustomCursor.Visible = true
+            end
+        elseif M.CustomCursor and M.CustomCursor.Visible then
+            M.CustomCursor.Visible = false
+        end
+    end
+
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        if trackedHumanoid ~= hum then
+            trackedHumanoid = hum
+            lastAppliedSpeed = nil
+        end
+
+        local currentWS = hum.WalkSpeed
+        if lastAppliedSpeed ~= nil and math.abs(currentWS - lastAppliedSpeed) > 0.05 then
+            hum:SetAttribute("MiniHub_GameSpeed", currentWS)
+        elseif hum:GetAttribute("MiniHub_GameSpeed") == nil then
+            hum:SetAttribute("MiniHub_GameSpeed", currentWS)
+        end
+
+        local gameSpeed = hum:GetAttribute("MiniHub_GameSpeed") or 13
+        local bonusSpeed = math.max(0, Config.WalkSpeed - 13)
+        local finalSpeed = gameSpeed + bonusSpeed
+
+        if bonusSpeed > 0 then
+            hum.WalkSpeed = finalSpeed
+            lastAppliedSpeed = finalSpeed
+        elseif lastAppliedSpeed ~= nil then
+            hum.WalkSpeed = gameSpeed
+            lastAppliedSpeed = nil
+        end
+
+        if Config.InfJump then
+            hum.UseJumpPower = true
+            if hum.JumpPower ~= 25 then
+                hum.JumpPower = 25
+            end
+        end
+    end
+end)
+
+M.Connections.Stepped = RunService.Stepped:Connect(function()
+    if not M.IsRunning or not Config.Noclip then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            part.CanCollide = false
+        end
+    end
+end)
+
+M.Connections.JumpRequest = UserInputService.JumpRequest:Connect(function()
+    if not M.IsRunning or not Config.InfJump then return end
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.UseJumpPower = true
+        hum.JumpPower = 25
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+end)
+
+local M = _G.MiniHub_DTYF
+local UserInputService = M.Services.UserInputService
+local LocalPlayer = M.LocalPlayer
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = M.GuiName
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = M.GuiParent
+
+local ModalGui = Instance.new("ScreenGui")
+ModalGui.Name = "MiniHub_ModalHolder"
+ModalGui.ResetOnSpawn = false
+ModalGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local ModalUnlocker = Instance.new("TextButton")
+ModalUnlocker.Name = "ModalUnlocker"
+ModalUnlocker.Size = UDim2.new(0, 0, 0, 0)
+ModalUnlocker.BackgroundTransparency = 1
+ModalUnlocker.Text = ""
+ModalUnlocker.Modal = not M.IsMobile
+ModalUnlocker.Visible = not M.IsMobile
+ModalUnlocker.Parent = ModalGui
+
+local CustomCursor = Instance.new("Frame")
+CustomCursor.Name = "CustomCursor"
+CustomCursor.Size = UDim2.new(0, 12, 0, 12)
+CustomCursor.AnchorPoint = Vector2.new(0.5, 0.5)
+CustomCursor.BackgroundColor3 = Color3.fromRGB(165, 85, 255)
+CustomCursor.BorderSizePixel = 0
+CustomCursor.ZIndex = 999999
+CustomCursor.Visible = not M.IsMobile
+CustomCursor.Parent = ScreenGui
+Instance.new("UICorner", CustomCursor).CornerRadius = UDim.new(1, 0)
+
+local CursorStroke = Instance.new("UIStroke", CustomCursor)
+CursorStroke.Color = Color3.new(1, 1, 1)
+CursorStroke.Thickness = 2
+
+M.CustomCursor = CustomCursor
+M.ModalGui = ModalGui
+
+function M.setMouseUnlock(state)
+    M.UnlockMouse = state
+    if M.IsMobile then
+        ModalUnlocker.Modal = false
+        ModalUnlocker.Visible = false
+        CustomCursor.Visible = false
+        return
+    end
+
+    ModalUnlocker.Modal = state
+    ModalUnlocker.Visible = state
+    CustomCursor.Visible = state
+    if state then
+        if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+            M.PrevMouseBehavior = UserInputService.MouseBehavior
+        end
+        UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+        UserInputService.MouseIconEnabled = true
+    else
+        UserInputService.MouseBehavior = (M.PrevMouseBehavior ~= Enum.MouseBehavior.Default) and M.PrevMouseBehavior or Enum.MouseBehavior.LockCenter
+    end
+end
+
+M.setMouseUnlock(true)
+
+local MiniToggle = Instance.new("TextButton")
+MiniToggle.Name = "MiniToggle"
+MiniToggle.Size = UDim2.new(0, 50, 0, 50)
+MiniToggle.Position = UDim2.new(0.05, 0, 0.25, 0)
+MiniToggle.BackgroundColor3 = Color3.fromRGB(115, 45, 210)
+MiniToggle.Text = "MH"
+MiniToggle.TextColor3 = Color3.new(1, 1, 1)
+MiniToggle.Font = Enum.Font.GothamBold
+MiniToggle.TextSize = 16
+MiniToggle.Visible = false
+MiniToggle.Active = true
+MiniToggle.Parent = ScreenGui
+Instance.new("UICorner", MiniToggle).CornerRadius = UDim.new(1, 0)
+
+local MiniStroke = Instance.new("UIStroke", MiniToggle)
+MiniStroke.Color = Color3.fromRGB(200, 140, 255)
+MiniStroke.Thickness = 2
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 360, 0, 310)
+MainFrame.Position = UDim2.new(0.5, -180, 0.3, 0)
+MainFrame.BackgroundColor3 = Color3.fromRGB(18, 20, 34)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 16)
+local MainScale = Instance.new("UIScale")
+MainScale.Scale = 1
+MainScale.Parent = MainFrame
+
+local MainStroke = Instance.new("UIStroke", MainFrame)
+MainStroke.Color = Color3.fromRGB(125, 105, 255)
+MainStroke.Thickness = 1.5
+local MainGradient = Instance.new("UIGradient")
+MainGradient.Color = ColorSequence.new(Color3.fromRGB(29, 32, 55), Color3.fromRGB(15, 17, 29))
+MainGradient.Rotation = 90
+MainGradient.Parent = MainFrame
+
+M.CoreUI = {
+    ScreenGui = ScreenGui,
+    MainFrame = MainFrame,
+    MiniToggle = MiniToggle
+}
+
+local M = _G.MiniHub_DTYF
+local UserInputService = M.Services.UserInputService
+local ScreenGui = M.CoreUI.ScreenGui
+local MainFrame = M.CoreUI.MainFrame
+local MiniToggle = M.CoreUI.MiniToggle
+
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 38)
+TopBar.BackgroundColor3 = Color3.fromRGB(43, 42, 82)
+TopBar.BorderSizePixel = 0
+TopBar.Active = true
+TopBar.Parent = MainFrame
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 12)
+
+local TopFix = Instance.new("Frame")
+TopFix.Size = UDim2.new(1, 0, 0, 10)
+TopFix.Position = UDim2.new(0, 0, 1, -10)
+TopFix.BackgroundColor3 = Color3.fromRGB(43, 42, 82)
+TopFix.BorderSizePixel = 0
+TopFix.Parent = TopBar
+
+local TitleLbl = Instance.new("TextLabel")
+TitleLbl.Size = UDim2.new(1, -80, 1, 0)
+TitleLbl.Position = UDim2.new(0, 12, 0, 0)
+TitleLbl.BackgroundTransparency = 1
+TitleLbl.Text = "MINIHUB - DTYF"
+TitleLbl.TextColor3 = Color3.fromRGB(235, 215, 255)
+TitleLbl.Font = Enum.Font.GothamBold
+TitleLbl.TextSize = 14
+TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+TitleLbl.Parent = TopBar
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 30, 0, 28)
+MinBtn.Position = UDim2.new(1, -66, 0.5, -14)
+MinBtn.BackgroundColor3 = Color3.fromRGB(85, 40, 145)
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.new(1, 1, 1)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 16
+MinBtn.Parent = TopBar
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 30, 0, 28)
+CloseBtn.Position = UDim2.new(1, -33, 0.5, -14)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(190, 45, 85)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 14
+CloseBtn.Parent = TopBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+local function makeDraggable(dragHandle, targetFrame, onTapOnly)
+    local dragging, dragInput, dragStart, startPos, moved
+    dragHandle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = false
+            dragStart = input.Position
+            startPos = targetFrame.Position
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 5 then
+                moved = true
+            end
+            targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if not moved and onTapOnly then
+                onTapOnly()
+            end
+        end
+    end)
+end
+
+local activeTween
+local function playTween(object, info, goal)
+    if activeTween then activeTween:Cancel() end
+    activeTween = TweenService:Create(object, info, goal)
+    activeTween:Play()
+    return activeTween
+end
+
+local function toggleMenuState(showMain)
+    if showMain then
+        local oldPos = MiniToggle.Position
+        MiniToggle.Visible = false
+        MainFrame.Position = oldPos
+        MainFrame.Visible = true
+        MainScale.Scale = 0.88
+        MainFrame.BackgroundTransparency = 0.25
+        playTween(MainScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = (M.GuiScaleValue or 100) / 100})
+        TweenService:Create(MainFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0}):Play()
+        M.setMouseUnlock(true)
+    else
+        MiniToggle.Position = MainFrame.Position
+        local tw = playTween(MainScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = 0.72})
+        TweenService:Create(MainFrame, TweenInfo.new(0.18), {BackgroundTransparency = 1}):Play()
+        tw.Completed:Once(function()
+            if not M.IsRunning then return end
+            MainFrame.Visible = false
+            MainFrame.BackgroundTransparency = 0
+            MainScale.Scale = (M.GuiScaleValue or 100) / 100
+            MiniToggle.Visible = true
+            MiniToggle.Size = UDim2.fromOffset(42, 42)
+            TweenService:Create(MiniToggle, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(50, 50)}):Play()
+        end)
+        M.setMouseUnlock(false)
+    end
+end
+
+makeDraggable(TopBar, MainFrame, nil)
+makeDraggable(MiniToggle, MiniToggle, function()
+    toggleMenuState(true)
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+    toggleMenuState(false)
+end)
+
+M.Connections.ToggleKey = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not M.IsRunning then return end
+    if input.KeyCode == Enum.KeyCode.RightControl then
+        toggleMenuState(not MainFrame.Visible)
+    end
+end)
+
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(1, -24, 0, 34)
+TabBar.Position = UDim2.new(0, 12, 0, 46)
+TabBar.BackgroundColor3 = Color3.fromRGB(32, 22, 50)
+TabBar.BorderSizePixel = 0
+TabBar.Parent = MainFrame
+Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 8)
+
+local tabNames = {"Main", "ESP", "Player", "Info"}
+local tabButtons = {}
+local tabPages = {}
+
+for i, name in ipairs(tabNames) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.25, -4, 1, -6)
+    btn.Position = UDim2.new((i - 1) * 0.25, 2, 0, 3)
+    btn.BackgroundColor3 = (i == 1) and Color3.fromRGB(125, 50, 225) or Color3.fromRGB(32, 22, 50)
+    btn.Text = name
+    btn.TextColor3 = (i == 1) and Color3.new(1, 1, 1) or Color3.fromRGB(180, 165, 205)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 13
+    btn.Parent = TabBar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    tabButtons[name] = btn
+
+    local page = Instance.new("Frame")
+    page.Size = UDim2.new(1, -24, 1, -92)
+    page.Position = UDim2.new(0, 12, 0, 86)
+    page.BackgroundTransparency = 1
+    page.Visible = (i == 1)
+    page.Parent = MainFrame
+    tabPages[name] = page
+
+    btn.MouseButton1Click:Connect(function()
+        for _, otherName in ipairs(tabNames) do
+            local selected = otherName == name
+            local targetPage = tabPages[otherName]
+            local targetButton = tabButtons[otherName]
+            if selected and not targetPage.Visible then
+                targetPage.Visible = true
+                targetPage.Position = UDim2.new(0, 18, 0, 86)
+                TweenService:Create(targetPage, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Position = UDim2.new(0, 12, 0, 86)}):Play()
+            elseif not selected then
+                targetPage.Visible = false
+            end
+            TweenService:Create(targetButton, TweenInfo.new(0.16), {BackgroundColor3 = selected and Color3.fromRGB(105, 82, 225) or Color3.fromRGB(30, 32, 51), TextColor3 = selected and Color3.new(1, 1, 1) or Color3.fromRGB(165, 170, 195)}):Play()
+        end
+    end)
+end
+
+M.UI = {
+    ScreenGui = ScreenGui,
+    MainPage = tabPages["Main"],
+    EspPage = tabPages["ESP"],
+    PlayerPage = tabPages["Player"],
+    InfoPage = tabPages["Info"],
+    CloseBtn = CloseBtn
+}
+
+local M = _G.MiniHub_DTYF
+local UserInputService = M.Services.UserInputService
+
+function M.createToggle(parent, posY, labelText, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 40)
+    btn.Position = UDim2.new(0, 0, 0, posY)
+    btn.BackgroundColor3 = Color3.fromRGB(36, 26, 56)
+    btn.Text = ""
+    btn.Parent = parent
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -65, 1, 0)
+    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Color3.fromRGB(235, 225, 250)
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = 13
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = btn
+
+    local pill = Instance.new("Frame")
+    pill.Size = UDim2.new(0, 44, 0, 22)
+    pill.Position = UDim2.new(1, -54, 0.5, -11)
+    pill.BackgroundColor3 = Color3.fromRGB(65, 50, 90)
+    pill.Parent = btn
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 16, 0, 16)
+    dot.Position = UDim2.new(0, 3, 0.5, -8)
+    dot.BackgroundColor3 = Color3.new(1, 1, 1)
+    dot.Parent = pill
+    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
+    local state = false
+    local function setToggleState(value, invokeCallback)
+        state = value and true or false
+        if state then
+            pill.BackgroundColor3 = Color3.fromRGB(140, 65, 245)
+            dot:TweenPosition(UDim2.new(1, -19, 0.5, -8), "Out", "Quad", 0.15, true)
+        else
+            pill.BackgroundColor3 = Color3.fromRGB(65, 50, 90)
+            dot:TweenPosition(UDim2.new(0, 3, 0.5, -8), "Out", "Quad", 0.15, true)
+        end
+        if invokeCallback then callback(state) end
+    end
+    if labelText == "Auto Loot Items" then
+        M.setAutoLootToggle = function(value) setToggleState(value, false) end
+    end
+    btn.MouseButton1Click:Connect(function()
+        setToggleState(not state, true)
+    end)
+end
+
+function M.createSlider(parent, posY, titlePrefix, minVal, maxVal, defaultVal, callback)
+    local box = Instance.new("Frame")
+    box.Size = UDim2.new(1, 0, 0, 62)
+    box.Position = UDim2.new(0, 0, 0, posY)
+    box.BackgroundColor3 = Color3.fromRGB(36, 26, 56)
+    box.Active = true
+    box.Parent = parent
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -24, 0, 24)
+    lbl.Position = UDim2.new(0, 12, 0, 6)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = titlePrefix .. ": " .. tostring(defaultVal)
+    lbl.TextColor3 = Color3.fromRGB(235, 225, 250)
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = box
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -24, 0, 10)
+    track.Position = UDim2.new(0, 12, 0, 38)
+    track.BackgroundColor3 = Color3.fromRGB(60, 45, 85)
+    track.Active = true
+    track.Parent = box
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+    local startRel = (defaultVal - minVal) / (maxVal - minVal)
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new(startRel, 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(150, 75, 255)
+    fill.Parent = track
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("TextButton")
+    knob.Size = UDim2.new(0, 20, 0, 20)
+    knob.Position = UDim2.new(startRel, -10, 0.5, -10)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.Text = ""
+    knob.Parent = track
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local sliding = false
+    local slideInput = nil
+    local function update(inputPos)
+        local relX = math.clamp((inputPos.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local val = math.floor(minVal + relX * (maxVal - minVal) + 0.5)
+        fill.Size = UDim2.new(relX, 0, 1, 0)
+        knob.Position = UDim2.new(relX, -10, 0.5, -10)
+        lbl.Text = titlePrefix .. ": " .. tostring(val)
+        callback(val)
+    end
+
+    knob.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = true
+            slideInput = input
+        end
+    end)
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = true
+            slideInput = input
+            update(input.Position)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if sliding and (input == slideInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            sliding = false
+            slideInput = nil
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if sliding and (input == slideInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            update(input.Position)
+        end
+    end)
+end
+
+local M = _G.MiniHub_DTYF
+local Workspace = M.Services.Workspace
+local LocalPlayer = M.LocalPlayer
+local Config = M.Config
+local MainPage = M.UI.MainPage
+local EspPage = M.UI.EspPage
+local PlayerPage = M.UI.PlayerPage
+local InfoPage = M.UI.InfoPage
+local ScreenGui = M.UI.ScreenGui
+local CloseBtn = M.UI.CloseBtn
+
+M.createToggle(MainPage, 0, "Auto Loot Items", function(val)
+    Config.AutoLoot = val
+    if not val then M.cancelCurrentTween() end
+end)
+
+local ModeBtn = Instance.new("TextButton")
+ModeBtn.Size = UDim2.new(1, 0, 0, 40)
+ModeBtn.Position = UDim2.new(0, 0, 0, 48)
+ModeBtn.BackgroundColor3 = Color3.fromRGB(36, 26, 56)
+ModeBtn.Text = "Mode: Highest Value"
+ModeBtn.TextColor3 = Color3.fromRGB(220, 185, 255)
+ModeBtn.Font = Enum.Font.GothamBold
+ModeBtn.TextSize = 13
+ModeBtn.Parent = MainPage
+Instance.new("UICorner", ModeBtn).CornerRadius = UDim.new(0, 8)
+
+ModeBtn.MouseButton1Click:Connect(function()
+    if Config.LootMode == "Highest" then
+        Config.LootMode = "Random"
+        ModeBtn.Text = "Mode: Random"
+    else
+        Config.LootMode = "Highest"
+        ModeBtn.Text = "Mode: Highest Value"
+    end
+end)
+
+M.createSlider(MainPage, 96, "Fly Speed", 50, 150, Config.FlySpeed, function(val)
+    Config.FlySpeed = val
+end)
+
+local ElevatorButton = Instance.new("TextButton")
+ElevatorButton.Name = "TeleportToElevator"
+ElevatorButton.Size = UDim2.new(1, 0, 0, 40)
+ElevatorButton.Position = UDim2.new(0, 0, 0, 168)
+ElevatorButton.BackgroundColor3 = Color3.fromRGB(75, 105, 190)
+ElevatorButton.Text = "Teleport to the elevator"
+ElevatorButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ElevatorButton.Font = Enum.Font.GothamBold
+ElevatorButton.TextSize = 13
+ElevatorButton.Parent = MainPage
+Instance.new("UICorner", ElevatorButton).CornerRadius = UDim.new(0, 8)
+
+ElevatorButton.MouseButton1Click:Connect(function()
+    local floorPart = M.getLiftFloor()
+    local root = M.getRoot()
+    if floorPart and root then
+        M.cancelCurrentTween()
+        root.CFrame = CFrame.new(floorPart.Position + Vector3.new(0, 3, 0))
+    end
+end)
+
+M.createToggle(EspPage, 0, "ESP Monster", function(val) Config.EspMonster = val end)
+M.createToggle(EspPage, 48, "ESP Player", function(val) Config.EspPlayer = val end)
+M.createToggle(EspPage, 96, "ESP Items", function(val) Config.EspItem = val end)
+
+M.createSlider(PlayerPage, 0, "WalkSpeed", 13, 35, Config.WalkSpeed, function(val)
+    Config.WalkSpeed = val
+end)
+
+M.createToggle(PlayerPage, 70, "Infinite Jump", function(val)
+    Config.InfJump = val
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.UseJumpPower = true
+        hum.JumpPower = val and 25 or 0
+    end
+end)
+
+M.createToggle(PlayerPage, 118, "Noclip", function(val)
+    Config.Noclip = val
+    if not val and LocalPlayer.Character then
+        for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = true
+            end
+        end
+    end
+end)
+
+local InfoBox = Instance.new("Frame")
+InfoBox.Size = UDim2.new(1, 0, 1, -8)
+InfoBox.Position = UDim2.new(0, 0, 0, 0)
+InfoBox.BackgroundColor3 = Color3.fromRGB(27, 30, 49)
+InfoBox.Parent = InfoPage
+Instance.new("UICorner", InfoBox).CornerRadius = UDim.new(0, 12)
+local InfoStroke = Instance.new("UIStroke", InfoBox)
+InfoStroke.Color = Color3.fromRGB(65, 69, 105)
+InfoStroke.Thickness = 1
+
+local InfoText = Instance.new("TextLabel")
+InfoText.Size = UDim2.new(1, -24, 0, 88)
+InfoText.Position = UDim2.new(0, 12, 0, 12)
+InfoText.BackgroundTransparency = 1
+InfoText.Text = "Mini Hub  |  Purple Edition\nCredit: NP20K12\nGame: Don't Trust Your Friend\nPress Right Ctrl to toggle UI."
+InfoText.TextColor3 = Color3.fromRGB(220, 224, 245)
+InfoText.Font = Enum.Font.GothamMedium
+InfoText.TextSize = 12
+InfoText.TextXAlignment = Enum.TextXAlignment.Left
+InfoText.TextYAlignment = Enum.TextYAlignment.Top
+InfoText.Parent = InfoBox
+
+local SizeTitle = Instance.new("TextLabel")
+SizeTitle.Size = UDim2.new(1, -24, 0, 22)
+SizeTitle.Position = UDim2.new(0, 12, 0, 112)
+SizeTitle.BackgroundTransparency = 1
+SizeTitle.Text = "GUI SIZE"
+SizeTitle.TextColor3 = Color3.fromRGB(190, 181, 255)
+SizeTitle.Font = Enum.Font.GothamBold
+SizeTitle.TextSize = 12
+SizeTitle.TextXAlignment = Enum.TextXAlignment.Left
+SizeTitle.Parent = InfoBox
+
+local SizeValue = Instance.new("TextLabel")
+SizeValue.Size = UDim2.new(0, 58, 0, 22)
+SizeValue.Position = UDim2.new(1, -70, 0, 112)
+SizeValue.BackgroundTransparency = 1
+SizeValue.Text = "100%"
+SizeValue.TextColor3 = Color3.fromRGB(255, 255, 255)
+SizeValue.Font = Enum.Font.GothamBold
+SizeValue.TextSize = 13
+SizeValue.TextXAlignment = Enum.TextXAlignment.Right
+SizeValue.Parent = InfoBox
+
+local SizeTrack = Instance.new("Frame")
+SizeTrack.Size = UDim2.new(1, -76, 0, 7)
+SizeTrack.Position = UDim2.new(0, 12, 0, 150)
+SizeTrack.BackgroundColor3 = Color3.fromRGB(55, 58, 82)
+SizeTrack.BorderSizePixel = 0
+SizeTrack.Parent = InfoBox
+Instance.new("UICorner", SizeTrack).CornerRadius = UDim.new(1, 0)
+local SizeFill = Instance.new("Frame")
+SizeFill.Size = UDim2.new(0.5, 0, 1, 0)
+SizeFill.BackgroundColor3 = Color3.fromRGB(132, 105, 255)
+SizeFill.BorderSizePixel = 0
+SizeFill.Parent = SizeTrack
+Instance.new("UICorner", SizeFill).CornerRadius = UDim.new(1, 0)
+local SizeKnob = Instance.new("Frame")
+SizeKnob.Size = UDim2.fromOffset(15, 15)
+SizeKnob.Position = UDim2.new(0.5, -7, 0.5, -7)
+SizeKnob.BackgroundColor3 = Color3.fromRGB(245, 244, 255)
+SizeKnob.Parent = SizeTrack
+Instance.new("UICorner", SizeKnob).CornerRadius = UDim.new(1, 0)
+local SizeHitbox = Instance.new("TextButton")
+SizeHitbox.Size = UDim2.new(1, 0, 0, 30)
+SizeHitbox.Position = UDim2.new(0, 0, 0.5, -15)
+SizeHitbox.BackgroundTransparency = 1
+SizeHitbox.Text = ""
+SizeHitbox.Parent = SizeTrack
+local sizeDragging = false
+local function setGuiSize(value)
+    value = math.clamp(math.floor(value + 0.5), 75, 125)
+    M.GuiScaleValue = value
+    local ratio = (value - 75) / 50
+    SizeValue.Text = tostring(value) .. "%"
+    TweenService:Create(SizeFill, TweenInfo.new(0.12), {Size = UDim2.new(ratio, 0, 1, 0)}):Play()
+    TweenService:Create(SizeKnob, TweenInfo.new(0.12), {Position = UDim2.new(ratio, -7, 0.5, -7)}):Play()
+    TweenService:Create(MainScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = value / 100}):Play()
+end
+local function updateGuiSize(inputX)
+    local ratio = math.clamp((inputX - SizeTrack.AbsolutePosition.X) / SizeTrack.AbsoluteSize.X, 0, 1)
+    setGuiSize(75 + ratio * 50)
+end
+SizeHitbox.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        sizeDragging = true
+        updateGuiSize(input.Position.X)
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if sizeDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then updateGuiSize(input.Position.X) end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sizeDragging = false end
+end)
+
+local function cleanupAll()
+    M.IsRunning = false
+    M.setMouseUnlock(false)
+    Config.AutoLoot = false
+    Config.EspMonster = false
+    Config.EspPlayer = false
+    Config.EspItem = false
+    Config.InfJump = false
+    Config.Noclip = false
+    M.cancelCurrentTween()
+
+    for _, conn in pairs(M.Connections) do
+        if conn then conn:Disconnect() end
+    end
+
+    local char = LocalPlayer.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            local baseSpd = hum:GetAttribute("MiniHub_GameSpeed") or 13
+            hum.WalkSpeed = baseSpd
+            hum:SetAttribute("MiniHub_GameSpeed", nil)
+            hum.UseJumpPower = true
+            hum.JumpPower = 0
+        end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then part.CanCollide = true end
+        end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp and hrp:FindFirstChild("MiniHub_FlyVelocity") then
+            hrp.MiniHub_FlyVelocity:Destroy()
+        end
+    end
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj.Name == "MiniHub_MonsterHL" or obj.Name == "MiniHub_PlayerHL" or obj.Name == "MiniHub_ItemHL" or obj.Name == "MiniHub_ESP_Tag" or obj.Name == "MiniHub_PlayerESP" then
+            obj:Destroy()
+        end
+    end
+    if M.ModalGui and M.ModalGui.Parent then M.ModalGui:Destroy() end
+    if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+    _G.MiniHub_DTYF = nil
+end
+
+_G.MiniHubCleanup = cleanupAll
+CloseBtn.MouseButton1Click:Connect(function()
+    local closingTween = TweenService:Create(MainScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Scale = 0.65})
+    TweenService:Create(MainFrame, TweenInfo.new(0.18), {BackgroundTransparency = 1}):Play()
+    closingTween:Play()
+    closingTween.Completed:Once(cleanupAll)
+end)
