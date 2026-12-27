@@ -523,29 +523,41 @@ end
 
 M.FullbrightEnabled = false
 M.FullbrightOriginal = {}
+M.FullbrightConnection = nil
 
 function M.setFullbright(state)
-	M.FullbrightEnabled = state
-
 	local Lighting = game:GetService("Lighting")
 
-	if state then
-		M.FullbrightOriginal = {
-			Brightness = Lighting.Brightness,
-			ClockTime = Lighting.ClockTime,
-			FogEnd = Lighting.FogEnd,
-			GlobalShadows = Lighting.GlobalShadows,
-			Ambient = Lighting.Ambient,
-			OutdoorAmbient = Lighting.OutdoorAmbient
-		}
+	M.FullbrightEnabled = state
 
-		Lighting.Brightness = 2
-		Lighting.ClockTime = 14
-		Lighting.FogEnd = 100000
-		Lighting.GlobalShadows = false
-		Lighting.Ambient = Color3.fromRGB(255, 255, 255)
-		Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+	if state then
+		if not M.FullbrightConnection then
+			M.FullbrightOriginal = {
+				Brightness = Lighting.Brightness,
+				ClockTime = Lighting.ClockTime,
+				FogEnd = Lighting.FogEnd,
+				GlobalShadows = Lighting.GlobalShadows,
+				Ambient = Lighting.Ambient,
+				OutdoorAmbient = Lighting.OutdoorAmbient
+			}
+
+			M.FullbrightConnection = RunService.RenderStepped:Connect(function()
+				if not M.IsRunning or not M.FullbrightEnabled then return end
+
+				Lighting.Brightness = 2
+				Lighting.ClockTime = 14
+				Lighting.FogEnd = 100000
+				Lighting.GlobalShadows = false
+				Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+				Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+			end)
+		end
 	else
+		if M.FullbrightConnection then
+			M.FullbrightConnection:Disconnect()
+			M.FullbrightConnection = nil
+		end
+
 		for property, value in pairs(M.FullbrightOriginal) do
 			Lighting[property] = value
 		end
