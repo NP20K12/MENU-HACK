@@ -1,8 +1,3 @@
-if game.PlaceId ~= 98136923972399 then
-	warn("MiniHub: This script only works in game 98136923972399.")
-	return
-end
-
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
